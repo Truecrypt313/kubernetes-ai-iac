@@ -2,7 +2,7 @@
 
 **Infrastructure as code. Validated HTTPS. Observable workloads. AI-assisted operations.**
 
-A DevOps portfolio project that turns a local Kubernetes cluster into a public HTTPS service using Terraform, Helm and Cloudflare Tunnel. It demonstrates infrastructure delivery, operational verification and a read-only AI integration—with human approval before infrastructure changes.
+A DevOps portfolio project that provisions a public HTTPS service and a private, self-hosted AI chat platform on a local Kubernetes cluster using Terraform and Helm. It demonstrates infrastructure delivery, operational verification and a read-only AI integration—with human approval before infrastructure changes.
 
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-326CE5?style=flat-square&logo=kubernetes&logoColor=white)
 ![Terraform](https://img.shields.io/badge/Terraform-844FBA?style=flat-square&logo=terraform&logoColor=white)
@@ -23,13 +23,14 @@ A DevOps portfolio project that turns a local Kubernetes cluster into a public H
 
 | Area | Implemented capability |
 |---|---|
-| Infrastructure as code | Three Terraform configurations: the kind cluster, platform applications and private Ollama inference, with pinned providers and committed lockfiles. |
+| Infrastructure as code | Three Terraform configurations: the kind cluster, platform applications and private AI services, with pinned providers and committed lockfiles. |
 | Application delivery | Two Nginx replicas behind a ClusterIP service and Traefik HTTP/HTTPS ingress. |
 | Public access | Terraform-managed Cloudflare Tunnel and DNS, with no router port forwarding. |
 | Certificate lifecycle | cert-manager with separate Let's Encrypt staging and production issuers, DNS-01 validation and a production TLS certificate. |
 | Observability | Prometheus Operator, Prometheus, Grafana, Node Exporter and kube-state-metrics, accessed privately through local port forwarding. |
 | AI-assisted operations | Codex in VS Code uses a local Kubernetes MCP server to inspect approved resources in `web` and `monitoring`. |
 | Local AI inference | Private Ollama service with persistent models, automated pull jobs and verified NVIDIA GPU inference through CDI. |
+| Multi-user AI chat | Open WebUI with authentication, admin-managed accounts and model access, separate chat contexts, and protected persistent storage; accessed through loopback port forwarding. |
 
 **Recorded verification — 27 November 2026:** public and local HTTPS returned HTTP/2 200 with valid certificates; both Nginx replicas were ready; Prometheus reported 12/12 scrape targets up. These are documented test results, not uptime or performance guarantees. [Validation records and commands →](docs/deployment.md#cloudflare-tunnel)
 
@@ -44,6 +45,8 @@ Cloudflare terminates browser TLS. Inside the cluster, cloudflared connects to `
 cert-manager uses Cloudflare DNS-01 validation with separate staging and production issuers. The monitoring stack has no public Ingress. Kubernetes MCP runs locally over stdio, using a separate ServiceAccount and kubeconfig.
 
 The `ai` namespace adds a private Ollama ClusterIP service and a protected model PVC. The RTX 3060 is allocated through containerd CDI and the official NVIDIA Device Plugin. All three existing models have passed GPU inference checks. A matched warm benchmark of `qwen2.5:1.5b` measured **24.25 tokens/s on CPU and 174.33 tokens/s on GPU (7.19×)**; the first GPU warm-up took about 69 seconds and is excluded from that comparison. [AI installation, measurements and limitations →](docs/deployment.md#ollama-und-optionale-nvidia-gpu-integration)
+
+Open WebUI connects only to that internal Ollama backend. Its own ClusterIP service and 10 GiB PVC keep accounts and chat history separate from Ollama's model storage. Authentication is enabled, public signup is disabled, and there is no public AI ingress. [Local chat access and model permissions →](docs/deployment.md#open-webui-lokale-chatplattform)
 
 ## AI-assisted infrastructure workflow
 
@@ -60,7 +63,7 @@ Codex helps prepare changes and explain plans. The MCP server, [`containers/kube
 | Least privilege | Dedicated MCP ServiceAccount; `get` and `list` only for selected resource types, scoped by RoleBindings to `web` and `monitoring`. No Secrets, pod exec, pod logs or writes. |
 | Credential separation | MCP uses its own kubeconfig with a short-lived ServiceAccount token, never the administrator kubeconfig. Cloudflare DNS-01 uses a separate API token. |
 | TLS validation | Public HTTPS, an encrypted Cloudflare tunnel and validated origin HTTPS using the Let's Encrypt production certificate. |
-| Secret management | Cloudflare API credentials come from environment variables. Kubernetes Secret writes use write-only attributes; the DNS-01 token variable is ephemeral. cert-manager manages certificate keys in Kubernetes. |
+| Secret management | Cloudflare API credentials come from environment variables. Kubernetes Secret writes use write-only attributes; the DNS-01 token and Open WebUI bootstrap variables are ephemeral. Open WebUI uses a persistent, protected Secret; cert-manager manages certificate keys in Kubernetes. |
 | Local secret protection | Kubeconfigs, state and saved plans are excluded from Git. Sensitive local files use mode `0600`; the tunnel token can still be present in Terraform state and plans. |
 | Change control | Reviewed feature branches, inspected Terraform plans and explicit approval before merge or apply. Providers and charts are pinned; Nginx, Traefik, cloudflared and the kind node image also use digests. |
 
@@ -130,7 +133,7 @@ Prometheus retains metrics for 24 hours. Prometheus and Grafana use temporary st
 
 For exact versions, required environment variables, installation ordering, port-forward commands, TLS checks and MCP setup, see the **[deployment guide](docs/deployment.md)**. It preserves the previous technical README, including its project rules and verification history. Run its commands from the repository root.
 
-Open WebUI is prepared for review on `feature/open-webui`; deployment requires a separate approval. It adds local multi-user chat against the existing GPU Ollama backend. See [installation, credentials and local access](docs/deployment.md#open-webui-lokale-chatplattform).
+**Open WebUI acceptance — 29 November 2026:** the administrator changed the initial password and verified two regular accounts with independent logins and conversations after granting model access. A controlled replacement of only the Open WebUI pod preserved all accounts, four chats, 20 messages and three model access grants; the AI and cluster plans showed no drift. SmolLM2 rejects tool-calling requests, and optional RAG embeddings are unavailable in offline mode without a cached model. [Acceptance evidence, access and limitations →](docs/deployment.md#abnahme-und-persistenznachweis-am-29112026)
 
 ## Roadmap
 
@@ -144,6 +147,7 @@ Open WebUI is prepared for review on `feature/open-webui`; deployment requires a
 - [x] Integrate a local Kubernetes MCP server with read-only RBAC.
 - [x] Provision private Ollama inference and three persistent models with Terraform.
 - [x] Validate NVIDIA CDI, GPU allocation and Ollama GPU inference.
+- [x] Deploy private Open WebUI, verify multiple users and model permissions, and confirm persistence after pod replacement.
 - [ ] Build a Kubernetes operator in Go for model management after GPU integration.
 - [ ] Add GitHub Actions for code validation.
 - [ ] Verify a complete infrastructure teardown and rebuild.
