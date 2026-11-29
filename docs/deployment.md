@@ -2,7 +2,7 @@
 
 ## Projektziel
 
-Automatisierte Bereitstellung einer lokalen Kubernetes-Infrastruktur mit Terraform, öffentlich erreichbarer Webseite, DNS, HTTPS und Monitoring.
+Automatisierte Bereitstellung einer lokalen Kubernetes-Infrastruktur mit Terraform, öffentlich erreichbarer Webseite, DNS, HTTPS, Monitoring und einer privaten KI-Chatplattform für mehrere Benutzer.
 
 Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastructure as Code.
 
@@ -21,6 +21,8 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 | Prometheus Operator / Grafana | Monitoring |
 | Git / GitHub | Versionierung und CI |
 | Codex / MCP | KI-gestützte Infrastrukturverwaltung |
+| Ollama / NVIDIA CDI | Lokale GPU-beschleunigte Modellinferenz |
+| Open WebUI | Private Chatplattform mit Benutzerkonten, Modellfreigaben und persistenten Chats |
 
 ## Roadmap
 
@@ -35,6 +37,8 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Cloudflare-Tunnel auf validiertes Origin-HTTPS umstellen
 - [x] Prometheus und Grafana bereitstellen
 - [x] Kubernetes MCP in Codex integrieren
+- [x] Ollama mit persistenten Modellen und NVIDIA-GPU-Inferenz bereitstellen
+- [x] Open WebUI mit mehreren Benutzern und Modellfreigaben bereitstellen und Datenerhalt nach Pod-Neustart prüfen
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
 
@@ -52,7 +56,9 @@ cert-manager stellt das Let's-Encrypt-Produktionszertifikat per Cloudflare-DNS-0
 bereit. Traefik leitet intern per HTTP an die beiden Nginx-Pods weiter.
 Prometheus und Grafana sind lokal per Port-Forwarding erreichbar.
 Codex liest freigegebene Kubernetes-Ressourcen über einen lokalen MCP-Prozess.
-`cluster/` verwaltet kind, `apps/` die Anwendungen und den Cloudflare-Tunnel.
+`cluster/` verwaltet kind, `apps/` die Web-Plattform und den Cloudflare-Tunnel,
+`ai/` Ollama, das GPU-Plugin und Open WebUI. Die KI-Chatplattform bleibt lokal:
+Browser → `127.0.0.1:8080` → Port-Forward → Open-WebUI-ClusterIP → Ollama.
 Traefiks interner HTTP-Entrypoint bleibt als manueller Rückfallweg erhalten.
 
 ## KI-Workflow
@@ -848,6 +854,49 @@ Modelle: `qwen2.5:0.5b` 456.382.217 Bytes, `smollm2:135m` 332.545.391 Bytes und
 gesicherten Vorher-Zustand unverändert. Es wurde kein Modell gelöscht oder neu
 gezogen. Ollama bleibt unprivilegiert und ausschließlich als ClusterIP erreichbar.
 
+### Vorübergehender GPU-Admission-Fehler nach Cluster-Neustart
+
+Am 29.11.2026 wurden Kubernetes-Ereignisse und die laufenden Container-Logs
+nach dem letzten Cluster-Neustart gelesen. Alle folgenden Uhrzeiten sind
+Europe/Berlin (CET, UTC+1):
+
+| Zeitpunkt | Beobachtung |
+|---|---|
+| 10:33:58 | Ollama-Pod `ollama-599d4fd6d5-j5hbt`: `UnexpectedAdmissionError`, `Allocate failed due to no healthy devices present; cannot allocate unhealthy devices nvidia.com/gpu, which is unexpected` |
+| 10:34:00 | Das NVIDIA Device Plugin startet seinen gRPC-Server und registriert `nvidia.com/gpu` wieder erfolgreich bei kubelet. |
+| 10:34:19 | Ersatz-Pod `ollama-599d4fd6d5-qg29l` wird durch das bestehende ReplicaSet eingeplant; Container wird erstellt und gestartet. |
+| 10:34:20–21 | Kurzzeitige Readiness-Timeouts während des Ollama-Starts. |
+| Prüfung danach | Ollama `1/1 Running`, null Container-Neustarts im Ersatz-Pod; Node meldet wieder eine zuweisbare GPU; Modell-PVC weiterhin `Bound`, alle drei Pull-Jobs abgeschlossen. |
+
+Die Ereignisfolge spricht für ein temporäres Rennen beim Wiederanlauf:
+Ollama wurde zugelassen, bevor das Device Plugin die GPU wieder als gesund
+bereitgestellt hatte. Die genaue Ursache dieser Reihenfolge ist damit nicht
+abschließend bewiesen. Das bestehende Deployment ersetzte den fehlgeschlagenen
+Pod automatisch; ein geändertes Image oder Deployment war dafür nicht nötig.
+Die aktuellen Ollama-Logs bestätigen `CUDA0`, RTX 3060 und
+`offloaded 29/29 layers to GPU`; ein vorhandener Generate-Aufruf wurde mit
+HTTP 200 abgeschlossen. Für diese Dokumentation wurde keine neue Inferenz
+ausgelöst und keine Reparatur am Cluster vorgenommen.
+
+Der Fehler ist von dem oben beschriebenen, bereits behobenen NVML-Suchpfadfehler
+zu unterscheiden. Frühere Admission-Ereignisse desselben Tages um 02:01:12 und
+09:37:28 sind ebenfalls noch vorhanden. Der Plugin-Pod hat insgesamt elf
+Container-Neustarts einschließlich der historischen acht aus der Erstinstallation;
+das ist nicht die Neustartzahl des aktuellen Ollama-Pods. Die erfolgreiche
+Erholung des letzten Starts ist kein Nachweis, dass jeder künftige Neustart
+ohne vorübergehende Fehler abläuft.
+
+Read-only-Prüfung bei erneutem Auftreten:
+
+```sh
+kubectl --kubeconfig=cluster/kubeconfig -n ai get pods,pvc
+kubectl --kubeconfig=cluster/kubeconfig -n ai get events --sort-by=.metadata.creationTimestamp
+kubectl --kubeconfig=cluster/kubeconfig get nodes \
+  -o custom-columns='NAME:.metadata.name,GPU:.status.allocatable.nvidia\.com/gpu'
+kubectl --kubeconfig=cluster/kubeconfig -n kube-system logs \
+  -l app.kubernetes.io/name=nvidia-device-plugin --tail=60
+```
+
 ### Grenzen und nächster Meilenstein
 
 Der Host-Treiber und Toolkit bleiben Voraussetzungen; das Skript pinnt den
@@ -864,3 +913,307 @@ weiterhin die Web-Plattform; die AI-/GPU-Erweiterung ist oben separat beschriebe
 Die GPU-Zuweisung und GPU-Inferenz sind jetzt nachgewiesen. Als nächster
 Meilenstein folgt ein eigener Kubernetes-Operator in Go zur automatisierten
 Modellverwaltung. Dieser Operator ist hier noch nicht implementiert.
+
+## Open WebUI: lokale Chatplattform
+
+Stand 29.11.2026: Open WebUI ist nach geprüftem Plan und ausdrücklicher Freigabe
+lokal bereitgestellt und abgenommen. Der Admin hat sein initiales Passwort
+geändert und zwei reguläre Benutzer angelegt; beide können sich unabhängig
+anmelden und nach Modellfreigabe mit eigenen Gesprächskontexten chatten.
+Ein kontrollierter Austausch ausschließlich des Open-WebUI-Pods hat den
+Datenerhalt bestätigt. Die vorhandene Ollama-/GPU-Konfiguration in `ai/main.tf`
+bleibt unverändert; es gibt keinen öffentlichen AI-Ingress.
+
+### Bereitstellung und Versionsprüfung
+
+`ai/open-webui.tf` ergänzt vier Ressourcen im vorhandenen Namespace `ai`:
+
+| Ressource / Einstellung | Wert |
+|---|---|
+| Deployment | `open-webui`, eine Replica, `Recreate` |
+| Image | `ghcr.io/open-webui/open-webui:v0.13.5@sha256:e0dc5a8bf5c71cadf339d1e7b9408b357da75fb2854f82cad57a1609fadf2a22` |
+| Service | `open-webui`, ausschließlich `ClusterIP`, Port 8080 |
+| CPU | Request 500m, Limit 2 |
+| RAM | Request 1 GiB, Limit 2 GiB |
+| Daten | Eigener PVC `open-webui-data`, 10 GiB, `standard`, `ReadWriteOnce`, Mount `/app/backend/data` |
+| Löschschutz | `prevent_destroy = true` am PVC und am Credential-Secret |
+| Backend | `http://ollama.ai.svc.cluster.local:11434` |
+| Authentifizierung | `WEBUI_AUTH=true`, initialer Admin aus Secret |
+| Registrierung | `ENABLE_SIGNUP=false`, auch nach Neustarts; weitere Konten durch den Admin |
+| Probes | Startup und Readiness über `/ready`, einschließlich Datenbankprüfung |
+
+Das [stabile Release v0.13.5](https://github.com/open-webui/open-webui/releases/tag/v0.13.5)
+wurde am 25.11.2026 veröffentlicht und am 29.11.2026 über die GitHub-Release-API
+als nicht vorab veröffentlichtes Release geprüft. Der Digest des OCI-Image-Index
+wurde direkt aus der GHCR-Registry gelesen und durch SHA-256 des Antwortinhalts
+gegen `Docker-Content-Digest` bestätigt. Der Index enthält Linux/amd64 und
+Linux/arm64; das amd64-Manifest hat den Digest
+`sha256:ef26f62787fd9b350cf9f9554f20e8d0caf2d0e6f6c351d1558b24c98633986a`.
+Geprüft wurden außerdem Admin-Bootstrap und `/ready` im
+[Quellcode dieser Version](https://github.com/open-webui/open-webui/blob/v0.13.5/backend/open_webui/main.py).
+Die Release-/Manifest- und Konfigurationsprüfung wurde anschließend durch
+Installation, API-Prüfungen und die unten dokumentierte persönliche Abnahme
+ergänzt. Ein Container-Schwachstellenscan wurde nicht durchgeführt.
+
+`Recreate` vermeidet parallele Instanzen mit derselben lokalen SQLite-Datenbank.
+Die Startup-Probe erlaubt bis zu 15 Minuten für den Anwendungsstart;
+Deployment-Fortschritt und Terraform-Timeout berücksichtigen zusätzlich den
+ersten Image-Download. Open WebUI fordert keine GPU an; die bestehende
+GPU-Zuweisung an Ollama bleibt unverändert.
+
+### Lokale Secrets und sicherer Admin-Bootstrap
+
+Zuerst die vorhandene lokale GPU-Konfiguration beibehalten: In diesem Cluster
+muss `ai/gpu.auto.tfvars` weiterhin `enable_gpu = true` enthalten. Ein neuer
+Checkout benötigt diese lokale Einstellung vor dem ersten Plan, wie im
+GPU-Abschnitt beschrieben.
+
+Für einen neuen Checkout einmalig vom Repository-Root aus ausführen. Die
+E-Mail-Adresse wird interaktiv abgefragt; Passwort und Secret Key werden mit
+Pythons kryptographischem Zufallsgenerator erzeugt. Eine existierende Datei
+wird nicht überschrieben. Keine realen Werte in Terraform-Code oder Shell-
+Argumente eintragen:
+
+```sh
+python3 - <<'PY'
+import json
+import os
+import secrets
+from pathlib import Path
+
+path = Path('ai/open-webui.auto.tfvars.json')
+if path.exists():
+    raise SystemExit('Datei existiert bereits; nicht überschrieben.')
+print('Initiale Admin-E-Mail: ', end='', flush=True)
+with open('/dev/tty') as terminal:
+    email = terminal.readline().strip()
+values = {'open_webui_credentials': {
+    'admin_email': email,
+    'admin_password': secrets.token_urlsafe(32),
+    'secret_key': secrets.token_hex(32),
+}}
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, 'w') as stream:
+    json.dump(values, stream, indent=2)
+    stream.write('\n')
+print('Lokale Credential-Datei mit Modus 0600 angelegt.')
+PY
+```
+
+Die bestehende `.gitignore` ignoriert `*.tfvars.json`. Die Datei wird von
+Terraform automatisch geladen, bleibt lokal und muss zusätzlich sicher
+außerhalb des Repositorys gesichert werden. Beim aktuellen Review wurde sie
+bereits mit der vom Betreiber gewählten Admin-Adresse erstellt. Werte werden
+nicht in der Dokumentation oder im Planprotokoll ausgegeben.
+
+`open_webui_credentials` ist `sensitive` und `ephemeral`. Die Daten gelangen
+über `kubernetes_secret_v1.data_wo` mit Revision 1 in ein unveränderliches
+Kubernetes-Secret; ephemere Werte werden nicht im Terraform-Plan oder State
+gespeichert. Die Pod-Spezifikation enthält ausschließlich Secret-Referenzen.
+Der Secret Key bleibt über Pod-Neustarts und erneute Applies erhalten;
+niemals bei jedem Plan oder Start neu erzeugen. Terraform-Pläne, State und
+Kubeconfig bleiben trotzdem vertrauliche lokale Dateien. Ein Kubernetes-Secret
+ersetzt keine Verschlüsselung des Datenträgers oder von etcd.
+
+Der [offizielle Headless-Bootstrap](https://docs.openwebui.com/getting-started/advanced-topics/hardening/)
+legt vor dem regulären Betrieb den initialen Administrator an, sofern die
+Datenbank noch keine Nutzer enthält. Es ist keine öffentliche Erstregistrierung
+erforderlich. `ENABLE_SIGNUP=false` gilt bereits beim ersten Start; nach dem
+Bootstrap deaktiviert Open WebUI die Registrierung zusätzlich selbst.
+`ENABLE_INITIAL_ADMIN_SIGNUP=false` ist kein Ersatz für den Headless-Bootstrap:
+In dieser Version kann der erste Nutzer bei leerer Datenbank und aktivem
+Loginformular grundsätzlich Admin werden. Deshalb nur mit den vorbereiteten
+Credentials starten, lokal weiterleiten und die erfolgreiche Admin-Anlage
+prüfen, bevor weitere Personen Zugriff erhalten.
+
+Bei vorhandener Datenbank ändern die Bootstrap-Variablen kein bestehendes
+Admin-Passwort. Das Passwort nach der ersten Anmeldung in den Kontoeinstellungen
+ändern und im Passwortmanager speichern. Die lokale Datei enthält danach nur
+noch das ursprüngliche Bootstrap-Passwort. Weitere Konten über die
+Benutzerverwaltung im Admin Panel anlegen und die Rolle `user` vergeben;
+öffentliche Registrierung geschlossen lassen.
+
+`ENABLE_PERSISTENT_CONFIG=false` stellt sicher, dass die deklarierten
+[Umgebungsvariablen nach Neustarts maßgeblich bleiben](https://docs.openwebui.com/reference/env-configuration/).
+Änderungen an globalen Einstellungen in der Admin-Oberfläche können während
+der Laufzeit wirken, bleiben aber nicht über Neustarts erhalten. Nutzerkonten
+und Chats bleiben davon unberührt und liegen auf dem PVC.
+
+Das Secret ist zusätzlich `immutable`; Credential-Änderungen erfordern eine
+gesondert geprüfte Migration. Änderungen an der lokalen Datei rotieren weder
+das bestehende Secret noch ein bestehendes Admin-Passwort automatisch.
+`WEBUI_SECRET_KEY` nicht beiläufig ändern: Sessions und verschlüsselte Daten
+können davon abhängen. Datenbank und Secret Key gemeinsam sichern und
+wiederherstellen.
+
+### Validierung und Installation nach Freigabe
+
+Vom Repository-Root aus:
+
+```sh
+terraform -chdir=ai init -lockfile=readonly
+terraform fmt -check -recursive
+terraform -chdir=ai validate
+(umask 077; terraform -chdir=ai plan -input=false -detailed-exitcode \
+  -out=open-webui.tfplan)
+terraform -chdir=ai show -no-color open-webui.tfplan
+```
+
+**Nach einem Plan mit Änderungen stoppen und Freigabe einholen.** Beim Erstaufbau
+wurden ausschließlich vier neue Open-WebUI-Ressourcen geplant, keine Änderungen
+oder Löschungen vorhandener AI-Ressourcen. Nach erneuter Prüfung des unveränderten
+Plans wurde der folgende Apply ausdrücklich freigegeben und ausgeführt:
+
+```sh
+terraform -chdir=ai apply open-webui.tfplan
+```
+
+Auch beim Apply des gespeicherten Plans muss die lokale Datei mit denselben
+ephemeren Credentials vorhanden sein. Bei Änderungen seit der Planprüfung
+einen neuen Plan erstellen und erneut freigeben lassen. Kein `-target` verwenden.
+Der inzwischen angewendete Erstinstallationsplan ist veraltet und darf nicht
+erneut verwendet werden. Im aktuellen laufenden Cluster wird bei der
+Driftprüfung Exitcode 0 ohne Änderungen erwartet; Exitcode 2 bedeutet geplante
+Änderungen und Exitcode 1 einen Fehler. Die abschließende Abnahme hat keinen
+weiteren Apply ausgeführt.
+
+### Zugriff ausschließlich über lokalen Port-Forward
+
+Die Installation läuft bereits. Bei einem Neuaufbau erst nach freigegebenem Apply:
+
+```sh
+kubectl --kubeconfig=cluster/kubeconfig -n ai rollout status deployment/open-webui --timeout=20m
+kubectl --kubeconfig=cluster/kubeconfig -n ai get pods,pvc,svc
+kubectl --kubeconfig=cluster/kubeconfig -n ai logs deployment/open-webui --tail=100
+kubectl --kubeconfig=cluster/kubeconfig -n ai port-forward \
+  --address=127.0.0.1 svc/open-webui 8080:8080
+```
+
+In einem zweiten Terminal `curl --fail http://127.0.0.1:8080/ready` ausführen
+und im Browser `http://127.0.0.1:8080` öffnen. Im laufenden System das vom Admin
+geänderte Passwort beziehungsweise die eigenen Benutzer-Zugangsdaten verwenden.
+Die lokale Credential-Datei enthält weiterhin nur das ursprüngliche Bootstrap-
+Passwort und ermöglicht nach dessen Änderung keine aktuelle Admin-Anmeldung.
+Nur für die erste Anmeldung bei einem Neuaufbau lässt es sich lokal im eigenen
+Terminal anzeigen; nicht in Tickets oder Chat kopieren:
+
+```sh
+python3 - <<'PY'
+import json
+with open('ai/open-webui.auto.tfvars.json') as stream:
+    credentials = json.load(stream)['open_webui_credentials']
+print('Admin:', credentials['admin_email'])
+print('Initiales Passwort:', credentials['admin_password'])
+PY
+```
+
+Bei einem Neuaufbau vor der Nutzung im Startprotokoll die erfolgreiche
+Admin-Anlage prüfen, dann mit dem vorbereiteten Konto anmelden.
+Unter den Verbindungen darf nur die
+interne Ollama-URL aktiv sein. `ENABLE_OPENAI_API=false` und
+`ENABLE_OPENAI_API_PASSTHROUGH=false` deaktivieren den OpenAI-API-Zugriff;
+es werden keine externen Provider oder API-Keys konfiguriert. `OFFLINE_MODE=true`
+unterbindet automatische Modell-Downloads und Versionsabfragen durch Open WebUI.
+Das ist keine Netzwerk-Egress-Sperre. Beim Start meldet die optionale RAG-Funktion
+ein fehlendes lokal zwischengespeichertes SentenceTransformer-Embedding-Modell
+(`LocalEntryNotFoundError`). Der normale Ollama-Chat ist erfolgreich geprüft;
+RAG-/Audio-Funktionen sind nicht Teil dieser Abnahme. Es wurden keine Modelle
+dafür heruntergeladen und keine weiteren Komponenten installiert.
+
+Es gibt keinen öffentlichen Ingress, keinen NodePort, keine Cloudflare-
+Änderung und keinen Metrics Server. Der Service ist innerhalb des Clusters
+erreichbar; ein Port-Forward wird nur an Loopback gebunden. Für den lokalen
+HTTP-Zugriff werden keine HTTPS-only-Cookies erzwungen.
+
+### Modellfreigaben für reguläre Benutzer
+
+Eine verfügbare Ollama-Verbindung allein stellt noch keine Modellfreigabe für
+reguläre Open-WebUI-Benutzer sicher. Der Admin muss die Modelle in der
+Modellverwaltung für die gewünschten Benutzer beziehungsweise Gruppen freigeben.
+Für den geprüften lokalen Betrieb wurden alle drei vorhandenen Modelle mit
+Leserecht für alle Benutzer freigegeben. Die Datenbank enthält dafür drei
+`access_grant`-Einträge mit `resource_type=model`, `principal_type=user`,
+`principal_id=*` und `permission=read`. Das erteilt keine Admin-Rolle und öffnet
+nicht die Registrierung.
+
+Nach der Freigabe haben beide regulären Benutzer die Modellauswahl und separate
+Chats persönlich geprüft. Konten, Modelle und diese Zugriffsfreigaben liegen
+in der persistenten Open-WebUI-Datenbank. `ENABLE_PERSISTENT_CONFIG=false`
+betrifft globale Konfigurationseinstellungen; die Modellfreigaben blieben beim
+Pod-Austausch nachweislich erhalten.
+
+### Bekannte Einschränkung: Tool-Calling mit SmolLM2
+
+Bei Werkzeugaufrufen protokolliert das Backend für `smollm2:135m`:
+`registry.ollama.ai/library/smollm2:135m does not support tools`.
+Das ist eine Ablehnung der Werkzeuganforderung durch dieses Modell; eine
+Modellfreigabe ergänzt keine Tool-Unterstützung. SmolLM2 daher ohne
+Tool-Calling verwenden und Werkzeuge für den betreffenden Chat ausschalten.
+Die Chatfunktion und die Berechtigung zur Modellauswahl sind separat von
+Tool-Calling zu beurteilen. Es wurden keine Ollama-, Modell- oder GPU-
+Änderungen als Umgehung vorgenommen; Tool-Calling ist nicht Teil des
+erfolgreichen Funktionsnachweises.
+
+### Abnahme und Persistenznachweis am 29.11.2026
+
+Die persönliche Browser-Abnahme durch den Betreiber bestätigte das geänderte
+Admin-Passwort, zwei reguläre Konten mit unabhängigen Anmeldungen, die
+Modellfreigabe und getrennte Chats mit eigenen Gesprächskontexten. Die technische
+Abnahme ergänzte danach einen kontrollierten Pod-Austausch und einen
+datensparsamen Vorher-/Nachher-Vergleich:
+
+| Prüfung | Ergebnis |
+|---|---|
+| Erstinstallation nach Freigabe | `4 added, 0 changed, 0 destroyed`; initiale Admin-Anlage und authentifizierte Chatantwort über Open WebUI/Ollama erfolgreich |
+| Kontrollierter Neustart | Nur den vorhandenen Open-WebUI-Pod regulär gelöscht; dasselbe ReplicaSet erzeugte einen neuen Pod. Keine Änderung der Deployment-Spezifikation, kein Terraform Apply. |
+| Bereitschaft danach | Neue Pod-UID, `1/1 Ready`, Startup-/Readiness-Probes bestanden, keine Container-Neustarts; `/ready` HTTP 200 |
+| Datenträger und Secret | PVC-/PV- und Secret-UIDs unverändert; eigener PVC weiterhin `Bound`, 10 GiB; Secret-Inhalt unverändert |
+| Konten / Passwort | Drei Konten: ein Admin und zwei Benutzer mit Rolle `user`; Authentifizierungsdaten unverändert. Das Admin-Passwort unterscheidet sich weiterhin vom ursprünglichen Bootstrap-Passwort; keine erneute Admin-Erstellung. |
+| Chats | Vier Chats und 20 Nachrichten einschließlich Besitzerzuordnung inhaltlich unverändert |
+| Modelle / Freigaben | Drei Modelle, drei Modellhistorien und drei Zugriffsfreigaben unverändert |
+| Datenbank | SQLite `quick_check` vor und nach dem Austausch `ok` |
+| Authentifizierung | Weiterhin aktiv, Registrierung geschlossen und Onboarding abgeschlossen |
+| Bestandsschutz | Alle übrigen Pod-UIDs und Neustartzähler sowie bestehende Ressourcen-Spezifikationen unverändert; GPU weiterhin bei Ollama |
+| Terraform | Vollständige AI- und Cluster-Pläne nach dem Austausch: Exitcode 0, keine Änderungen; `fmt` und AI-`validate` erfolgreich |
+| Lokaler Zugriff | Port-Forward nach Pod-Austausch wieder auf `127.0.0.1:8080` gestartet; kein öffentlicher Ingress |
+
+Verglichen wurden Prüfsummen der stabilen Datensatzfelder von `auth`, `user`,
+`chat`, `chat_message`, `model`, `access_grant`, `group`, `group_member` und
+`model_history`. Flüchtige Aktivitäts-/Lesezeitpunkte waren ausgenommen.
+Passwörter, E-Mail-Adressen, Nutzernamen und Gesprächsinhalte wurden nicht
+in Prüfprotokolle oder Git exportiert. Die erneute Browser-Anmeldung mit den
+persönlichen Benutzerpasswörtern war kein Teil dieses automatisierten
+Persistenzvergleichs; dafür gilt die oben ausgewiesene persönliche Abnahme.
+
+### Datenerhalt und Grenzen des Löschschutzes
+
+`prevent_destroy` blockiert Terraform-Löschungen und Ersetzungen des PVC,
+solange der Ressourcenblock in der Konfiguration bleibt. Es schützt nicht
+gegen manuelles `kubectl delete`, entfernte Ressourcenblöcke, Namespace-Löschung,
+Node-Verlust oder `kind delete cluster`. Die vorhandene lokale StorageClass
+ist keine externe Datensicherung; vor solchen Aktionen ein konsistentes Backup
+der gesamten Daten unter `/app/backend/data` und des Secret Keys erstellen.
+Bei SQLite den Schreibzugriff für die Sicherung kontrolliert unterbrechen
+oder ein geeignetes SQLite-Backupverfahren nutzen. Ein Export einzelner Chats
+ersetzt kein vollständiges Backup.
+
+### Ergänzende Prüfgrenzen und Git-Schutz
+
+- `terraform fmt -check -recursive` und `validate` für `ai/`, `cluster/` und
+  `apps/`: erfolgreich.
+- Vollständiger `cluster/`-Plan: keine Änderungen.
+- `apps/`: Dateien unverändert. Ein vollständiger Driftplan benötigt die hier
+  fehlenden Cloudflare-Variablen; die Validierung ersetzt diesen Nachweis nicht.
+- Der Erstinstallationsplan und seine lesbare Ausgabe bleiben lokale,
+  ignorierte Dateien mit Modus `0600`. Ihre Inhalte wurden auf die konkreten
+  Bootstrap-Credential-Werte und deren Base64-Kodierung geprüft: keine Treffer.
+  Der Plan ist nach dem Apply veraltet. Das aktuelle Driftprotokoll
+  `open-webui-acceptance.tfplan.txt` bleibt ebenfalls lokal und Git-ignoriert.
+- Bei der abschließenden Abnahme blieben `ai/main.tf`, `ai/open-webui.tf`, GPU-Vorbereitung,
+  Provider-Lockdateien, `cluster/`, `apps/` und `labs/ollama/` sind unverändert.
+  Der vorhandene unversionierte Ordner `labs/kunde-a/` wurde nicht verändert.
+- Die Abnahme ändert nur README und Deployment-Dokumentation. Zugangsdaten,
+  Terraform-States, Pläne, Datenbankdateien und Kubeconfigs bleiben außerhalb
+  des Commits. Der Merge von PR #14 wurde nach erfolgreicher persönlicher
+  Abnahme und unter der Bedingung fehlerfreier technischer Prüfungen gesondert
+  freigegeben; er erteilt keine Freigabe für weitere Infrastrukturänderungen.
