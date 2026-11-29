@@ -115,6 +115,7 @@ Prometheus retains metrics for 24 hours. Prometheus and Grafana use temporary st
 │   └── .terraform.lock.hcl       # Application provider versions and checksums
 ├── ai/
 │   ├── main.tf                  # Ollama, persistent models and optional GPU plugin
+│   ├── open-webui.tf             # Private chat UI, protected data PVC and admin bootstrap
 │   ├── prepare-kind-gpu.py      # Preview or explicitly prepare the existing kind node
 │   └── .terraform.lock.hcl       # AI provider versions and checksums
 ├── labs/ollama/                 # Original CPU manifests and a separate CUDA test pod
@@ -128,6 +129,8 @@ Prometheus retains metrics for 24 hours. Prometheus and Grafana use temporary st
 ```
 
 For exact versions, required environment variables, installation ordering, port-forward commands, TLS checks and MCP setup, see the **[deployment guide](docs/deployment.md)**. It preserves the previous technical README, including its project rules and verification history. Run its commands from the repository root.
+
+Open WebUI is prepared for review on `feature/open-webui`; deployment requires a separate approval. It adds local multi-user chat against the existing GPU Ollama backend. See [installation, credentials and local access](docs/deployment.md#open-webui-lokale-chatplattform).
 
 ## Roadmap
 
