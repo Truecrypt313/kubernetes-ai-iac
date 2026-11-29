@@ -2,7 +2,7 @@
 
 ## Projektziel
 
-Automatisierte Bereitstellung einer lokalen Kubernetes-Infrastruktur mit Terraform, öffentlich erreichbarer Webseite, DNS, HTTPS, Monitoring und einer privaten KI-Chatplattform für mehrere Benutzer.
+Automatisierte Bereitstellung einer lokalen Kubernetes-Infrastruktur mit Terraform, öffentlich erreichbarer Webseite, DNS, HTTPS, privatem Monitoring und einer selbst gehosteten KI-Chatplattform für mehrere Benutzer mit Cloudflare-Access-geschütztem HTTPS-Zugang.
 
 Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastructure as Code.
 
@@ -22,7 +22,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 | Git / GitHub | Versionierung und CI |
 | Codex / MCP | KI-gestützte Infrastrukturverwaltung |
 | Ollama / NVIDIA CDI | Lokale GPU-beschleunigte Modellinferenz |
-| Open WebUI | Private Chatplattform mit Benutzerkonten, Modellfreigaben und persistenten Chats |
+| Open WebUI / Cloudflare Access | Chatplattform mit Benutzerkonten, Modellfreigaben, persistenten Chats und explizit freigegebenem HTTPS-Zugang |
 
 ## Roadmap
 
@@ -39,6 +39,8 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Kubernetes MCP in Codex integrieren
 - [x] Ollama mit persistenten Modellen und NVIDIA-GPU-Inferenz bereitstellen
 - [x] Open WebUI mit mehreren Benutzern und Modellfreigaben bereitstellen und Datenerhalt nach Pod-Neustart prüfen
+- [x] Open WebUI über Cloudflare Access und validiertes HTTPS veröffentlichen, AI-NetworkPolicies aktivieren und externe Browser-Abnahme abschließen
+- [ ] Kubernetes-Operator in Go zur Modellverwaltung entwickeln
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
 
@@ -57,8 +59,13 @@ bereit. Traefik leitet intern per HTTP an die beiden Nginx-Pods weiter.
 Prometheus und Grafana sind lokal per Port-Forwarding erreichbar.
 Codex liest freigegebene Kubernetes-Ressourcen über einen lokalen MCP-Prozess.
 `cluster/` verwaltet kind, `apps/` die Web-Plattform und den Cloudflare-Tunnel,
-`ai/` Ollama, das GPU-Plugin und Open WebUI. Die KI-Chatplattform bleibt lokal:
-Browser → `127.0.0.1:8080` → Port-Forward → Open-WebUI-ClusterIP → Ollama.
+`ai/` Ollama, das GPU-Plugin und Open WebUI. Die KI-Chatplattform läuft lokal
+und ist über `https://openweb.motion1.de` erreichbar:
+Browser → Cloudflare Access mit E-Mail-PIN → bestehender Tunnel → cloudflared
+mit verpflichtender Access-JWT-Prüfung → Traefik mit vollständig validiertem
+Origin-TLS → Open-WebUI-Anmeldung → interner Ollama-Service.
+AI-NetworkPolicies begrenzen die erlaubten Verbindungen. Ollama, Monitoring
+und Kubernetes-API erhalten keine öffentliche Route.
 Traefiks interner HTTP-Entrypoint bleibt als manueller Rückfallweg erhalten.
 
 ## KI-Workflow
@@ -766,12 +773,10 @@ unabhängig davon erfolgreich; die GPU-Spezifikation selbst ist gültig.
 | Ollama-GPU-Inferenz | Alle drei Modelle erfolgreich; GPU-Speicherbelegung über `/api/ps` bestätigt |
 | Bestandsschutz | Modell-Digests, PVC-/PV- und Node-Identitäten unverändert; bestehende Plattform-Pods ohne zusätzliche Neustarts |
 
-**Noch offen:** Ein vollständiger Driftcheck von `apps/` ist damit nicht belegt.
-Im separaten Terminal mit den vorhandenen Cloudflare-Umgebungsvariablen
-`terraform -chdir=apps plan -input=false -detailed-exitcode` ausführen:
-Exitcode 0 bedeutet keine Änderungen, 2 bedeutet geplante Änderungen und 1 einen
-Fehler. Kein Apply ausführen; Zugangsdaten und Plan-JSON nicht veröffentlichen.
-Die erfolgreichen Laufzeitprüfungen ersetzen diesen Terraform-Driftcheck nicht.
+**Prüfgrenze der GPU-Abnahme am 28.11.2026:** Der vollständige `apps/`-Driftcheck
+war damals mangels Cloudflare-Variablen noch offen. Er wurde am 29.11.2026
+nachgeholt; nach den genehmigten HTTPS-Phasen meldet der vollständige Plan
+keine Änderungen. Details stehen unter [HTTPS-Abnahme](#durchgeführte-staging--und-production-abnahme).
 
 Erste CPU-Referenz während der Vorbereitung: `qwen2.5:1.5b`, Digest
 `65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b`,
@@ -922,7 +927,9 @@ geändert und zwei reguläre Benutzer angelegt; beide können sich unabhängig
 anmelden und nach Modellfreigabe mit eigenen Gesprächskontexten chatten.
 Ein kontrollierter Austausch ausschließlich des Open-WebUI-Pods hat den
 Datenerhalt bestätigt. Die vorhandene Ollama-/GPU-Konfiguration in `ai/main.tf`
-bleibt unverändert; es gibt keinen öffentlichen AI-Ingress.
+bleibt unverändert. Inzwischen ist ausschließlich Open WebUI über Access-
+geschütztes HTTPS veröffentlicht; Ollama bleibt privat. Siehe
+[Veröffentlichung und externe Abnahme](#veröffentlichung-und-externe-abnahme).
 
 ### Bereitstellung und Versionsprüfung
 
@@ -1077,9 +1084,13 @@ Driftprüfung Exitcode 0 ohne Änderungen erwartet; Exitcode 2 bedeutet geplante
 Änderungen und Exitcode 1 einen Fehler. Die abschließende Abnahme hat keinen
 weiteren Apply ausgeführt.
 
-### Zugriff ausschließlich über lokalen Port-Forward
+### Zugriff und lokale Service-Diagnose
 
-Die Installation läuft bereits. Bei einem Neuaufbau erst nach freigegebenem Apply:
+Die Installation läuft bereits mit aktiviertem HTTPS-Profil. Für den Browser
+den [externen Access-Zugang](#veröffentlichung-und-externe-abnahme) oder zur
+lokalen Diagnose den [privaten HTTPS-Zugang](#lokaler-browserzugang-mit-exakter-https-origin)
+verwenden. Die folgenden direkten HTTP-Befehle dienen der Service-Diagnose
+beziehungsweise der ursprünglichen Erstinstallation vor dem HTTPS-Profil:
 
 ```sh
 kubectl --kubeconfig=cluster/kubeconfig -n ai rollout status deployment/open-webui --timeout=20m
@@ -1089,9 +1100,10 @@ kubectl --kubeconfig=cluster/kubeconfig -n ai port-forward \
   --address=127.0.0.1 svc/open-webui 8080:8080
 ```
 
-In einem zweiten Terminal `curl --fail http://127.0.0.1:8080/ready` ausführen
-und im Browser `http://127.0.0.1:8080` öffnen. Im laufenden System das vom Admin
-geänderte Passwort beziehungsweise die eigenen Benutzer-Zugangsdaten verwenden.
+In einem zweiten Terminal kann `curl --fail http://127.0.0.1:8080/ready` die
+direkte Service-Bereitschaft prüfen. Für die Browser-Anmeldung gilt inzwischen
+die exakte HTTPS-Origin. Das vom Admin geänderte Passwort beziehungsweise die
+eigenen Benutzer-Zugangsdaten bleiben gültig.
 Die lokale Credential-Datei enthält weiterhin nur das ursprüngliche Bootstrap-
 Passwort und ermöglicht nach dessen Änderung keine aktuelle Admin-Anmeldung.
 Nur für die erste Anmeldung bei einem Neuaufbau lässt es sich lokal im eigenen
@@ -1120,10 +1132,12 @@ ein fehlendes lokal zwischengespeichertes SentenceTransformer-Embedding-Modell
 RAG-/Audio-Funktionen sind nicht Teil dieser Abnahme. Es wurden keine Modelle
 dafür heruntergeladen und keine weiteren Komponenten installiert.
 
-Es gibt keinen öffentlichen Ingress, keinen NodePort, keine Cloudflare-
-Änderung und keinen Metrics Server. Der Service ist innerhalb des Clusters
-erreichbar; ein Port-Forward wird nur an Loopback gebunden. Für den lokalen
-HTTP-Zugriff werden keine HTTPS-only-Cookies erzwungen.
+Seit der separat genehmigten Veröffentlichungsphase gibt es einen proxied
+Open-WebUI-DNS-Eintrag und eine Access-geschützte Tunnel-Route. Es gibt keinen
+NodePort und keinen Metrics Server. Der Service und Traefik bleiben ClusterIP;
+nur der Tunnel stellt den HTTPS-Ingress extern bereit. Port-Forwards werden
+nur an Loopback gebunden. Seit Aktivierung des HTTPS-Profils tragen die
+Anmeldecookies `Secure`.
 
 ### Modellfreigaben für reguläre Benutzer
 
@@ -1202,8 +1216,9 @@ ersetzt kein vollständiges Backup.
 - `terraform fmt -check -recursive` und `validate` für `ai/`, `cluster/` und
   `apps/`: erfolgreich.
 - Vollständiger `cluster/`-Plan: keine Änderungen.
-- `apps/`: Dateien unverändert. Ein vollständiger Driftplan benötigt die hier
-  fehlenden Cloudflare-Variablen; die Validierung ersetzt diesen Nachweis nicht.
+- Bei der ursprünglichen lokalen Open-WebUI-Abnahme war der vollständige
+  `apps/`-Driftplan mangels Cloudflare-Variablen noch offen. Die unten
+  dokumentierten HTTPS-Phasen haben diesen Nachweis inzwischen ergänzt.
 - Der Erstinstallationsplan und seine lesbare Ausgabe bleiben lokale,
   ignorierte Dateien mit Modus `0600`. Ihre Inhalte wurden auf die konkreten
   Bootstrap-Credential-Werte und deren Base64-Kodierung geprüft: keine Treffer.
@@ -1217,3 +1232,499 @@ ersetzt kein vollständiges Backup.
   des Commits. Der Merge von PR #14 wurde nach erfolgreicher persönlicher
   Abnahme und unter der Bedingung fehlerfreier technischer Prüfungen gesondert
   freigegeben; er erteilt keine Freigabe für weitere Infrastrukturänderungen.
+
+## Open WebUI: HTTPS und Cloudflare Access
+
+Stand 30.11.2026: Für PR #15 sind Staging und die private
+Production-Phase nach jeweils geprüftem Plan ausdrücklich freigegeben und
+angewendet. Das Produktionszertifikat und der private HTTPS-Ingress für
+`openweb.motion1.de` wurden mit vollständiger TLS-Validierung geprüft.
+Die produktiven AI-NetworkPolicies und das HTTPS-Profil sind nach einer
+weiteren ausdrücklichen Freigabe aktiviert und abgenommen.
+Anschließend wurde die Veröffentlichung separat genehmigt und mit exakt
+einem neuen DNS-Eintrag und einer Tunnel-Änderung ohne Löschungen angewendet.
+**Die persönliche externe Browser-Abnahme ist am 30.11.2026 erfolgreich
+abgeschlossen.** Der Betreiber bestätigte Access, E-Mail-PIN, bestehende
+Open-WebUI-Anmeldung, Chatverläufe, Modellzugriff und KI-Antworten.
+Die bestehenden Open-WebUI-Konten, Chats und Modellrechte bleiben erhalten.
+Access erlaubt ausschließlich das vom Betreiber bestätigte erreichbare
+Postfach, das zugleich als ACME-Kontaktadresse verwendet wird. Diese Access-
+Identität ändert keine Anmeldeadresse oder Rolle eines Open-WebUI-Kontos.
+
+### Zuständigkeiten und Zugriffsschutz
+
+- `apps/open-webui-https.tf` verwaltet Access, einen eingebauten E-Mail-PIN-
+  Login, eigene DNS-01-/TLS-Ressourcen im Namespace `ai`, den HTTPS-Ingress
+  und den zusätzlichen DNS-Eintrag. Namespace, Anwendung und Service bleiben
+  im Terraform-State von `ai/`; `apps/` liest sie nur als Datenquellen.
+- Access hat genau eine Allow-Policy mit einer expliziten E-Mail-Adresse,
+  einer Sitzungsdauer von acht Stunden und ausschließlich dem E-Mail-PIN-IdP.
+  Es gibt keine Domain-Wildcards, keine allgemeine Freigabe, keine Service-
+  Token-Freigabe und keine Bypass-Policy. HttpOnly und Binding-Cookie sind
+  aktiviert; Preflight-Bypass ist deaktiviert.
+  Der Betreiber hat den Postfachzugriff auf die ACME-Kontaktadresse bestätigt;
+  nur diese Adresse wurde lokal für Access hinterlegt. Eine rein lokale
+  Open-WebUI-Anmeldekennung genügt nicht für den PIN-Empfang.
+- Der bestehende Tunnel erhält in der inzwischen aktivierten Phase `publish`
+  eine zusätzliche Route.
+  Sie verwendet HTTPS zu Traefik, SNI und HTTP-Host `openweb.motion1.de`,
+  `no_tls_verify=false` und eine verpflichtende Prüfung des Access-JWTs durch
+  cloudflared mit Teamname und AUD dieser Anwendung. Die bestehende
+  `lab.motion1.de`-Route und die abschließende 404-Regel bleiben erhalten.
+  Siehe [Cloudflare-Origin-Parameter](https://developers.cloudflare.com/tunnel/reference/origin-parameters/).
+- Access ist ein zusätzlicher Zugangsschutz. Die Anmeldung in Open WebUI
+  sowie dessen Benutzer- und Modellberechtigungen bleiben bestehen.
+  Trusted-Header-Login oder SSO in Open WebUI werden nicht aktiviert.
+
+Die neue Route zeigt ausschließlich auf den Open-WebUI-Ingress. Es werden
+keine DNS- oder Tunnel-Routen für Ollama, Grafana, Prometheus oder die
+Kubernetes-API angelegt. Traefik bleibt ClusterIP; die API bleibt an Loopback.
+
+### Lokale Eingaben und kontrollierte Token-Rotation
+
+Die Zugangsdaten liegen außerhalb des Repositorys in
+`~/.config/kubernetes-ai-iac/cloudflare.env` mit `0600`, das Verzeichnis mit
+`0700`. Vor jedem `apps/`-Plan müssen sie in derselben Shell geladen werden:
+
+```sh
+set +x
+set -a
+source "$HOME/.config/kubernetes-ai-iac/cloudflare.env"
+set +a
+```
+
+Erforderlich sind `CLOUDFLARE_API_TOKEN`, `TF_VAR_cloudflare_account_id`,
+`TF_VAR_cloudflare_zone_id`, `TF_VAR_cloudflare_dns01_api_token` und
+`TF_VAR_acme_email`. Keine Shell-Traces, `env`-Ausgaben oder ungefilterten
+Plan-JSONs veröffentlichen. Beide Tokens sind aktiv; DNS-, Tunnel-, Access-
+Anwendungs-, Policy- und IdP-Abfragen waren erfolgreich. Das Recht
+`Access: Identity Providers: Edit` wurde vom Betreiber bestätigt und durch
+die erfolgreiche genehmigte Anlage des PIN-IdP praktisch nachgewiesen.
+Für die Berechtigungsprüfung wurden keine zusätzlichen Test-IdPs angelegt.
+
+Die Organisations-API liefert mit diesem Token HTTP 403. Der vom Betreiber
+bereitgestellte Teamname wird deshalb lokal hinterlegt; der öffentliche
+Access-Signaturschlüssel-Endpunkt dieser Teamdomain wurde erfolgreich über
+gültiges HTTPS gelesen. Es werden keine zusätzlichen globalen API-Rechte
+für diese Abfrage verlangt.
+
+`apps/open-webui.auto.tfvars.json` enthält die eine autorisierte Operator-Adresse
+unter `open_webui_access_emails` und den reinen Teamnamen unter
+`open_webui_access_team_name`. Die Datei ist Git-ignoriert und hat `0600`.
+Reale Werte werden nicht in Dokumentation oder PR übernommen. Access-Regeln
+und ACME-Kontaktadressen können in Provider-Ausgaben oder Terraform-State
+trotz `sensitive` lesbar sein; alle Plan-/State-Dateien bleiben vertraulich.
+
+Im aktuellen Cluster steht `open_webui_https_stage` dauerhaft auf `publish`.
+Für einen vollständigen Neuaufbau diese lokale JSON-Datei mit `0600` anlegen
+und bei `staging` beginnen; Platzhalter ersetzen und vorhandene Dateien nicht
+überschreiben:
+
+```json
+{
+  "open_webui_access_emails": ["admin@example.invalid"],
+  "open_webui_access_team_name": "team-name",
+  "open_webui_https_stage": "staging"
+}
+```
+
+Der vollständige ursprüngliche `apps/`-Plan zeigte zwei Änderungen an der
+ACME-Kontaktadresse der vorhandenen Staging-/Produktions-Issuer. Diese sind
+vom Betreiber ausdrücklich freigegeben und im Staging-Apply umgesetzt.
+Die ebenfalls freigegebene DNS-01-Token-Rotation erhöhte ausschließlich
+`kubernetes_secret_v1.cloudflare_dns01.data_wo_revision` von **1 auf 2**.
+Beide bestehenden Issuer verwenden die gewählte neue Kontaktadresse.
+Die Revision des Tunnel-Secrets und das Open-WebUI-Credential-Secret blieben
+unverändert.
+
+Im Namespace `ai` wurde `open-webui-dns01-token` mit Write-only-Revision 1
+angelegt. Beide DNS-01-Secrets wurden ohne Wertausgabe mit dem neuen Token
+abgeglichen. Die erfolgreiche Zertifikatsausstellung bestätigt den DNS-01-
+Zugriff. Das neue Secret verwendet denselben Token;
+der vorhandene namespacegebundene Issuer in `web` wird nicht umgenutzt.
+Der Token benötigt DNS Edit und Zone Read für `motion1.de`.
+
+### NetworkPolicy-Befund und vorgesehene Isolation
+
+Im vorhandenen Cluster läuft
+`kindest/kindnetd:v20260820-69b56db7`. Die CNI-Konfiguration verwendet `ptp`,
+`host-local` und `portmap`. Diese Version enthält zusätzlich den
+[NetworkPolicy-Controller aus kube-network-policies](https://github.com/kubernetes-sigs/kind/blob/69b56db7/images/kindnetd/cmd/kindnetd/main.go).
+Auf dem Node existieren die nftables-Tabelle `inet kindnet-network-policies`,
+die Queue-101-Regeln und ein aktiver NFQUEUE-Listener. Aktuell existieren keine
+NetworkPolicies. Die Queue-Implementierung ist **fail-open**; bei Ausfall des
+Controllers ist sie keine garantierte Zugriffssperre.
+
+Der praktische Verkehrstest wurde nach gesonderter Freigabe erfolgreich
+ausgeführt. Es wurde keine CNI-Migration durchgeführt und kein anderer
+Netzwerk-Controller installiert. Lesende Inspektion und aktiver Test bleiben
+im Werkzeug getrennt; ein erneuter aktiver Test benötigt eine Freigabe:
+
+```sh
+# Nur lesen; bereits ausgeführt:
+python3 ai/check-network-policy.py
+
+# Erst nach gesonderter Freigabe für temporäre Testressourcen ausführen:
+python3 ai/check-network-policy.py --run-probe
+```
+
+Die Probe erzeugt einen eigenen kurzlebigen Namespace, drei kleine Pods mit
+dem bereits vorhandenen Open-WebUI-Image und zwei Test-Policies. Sie prüft
+zunächst erfolgreiche Verbindungen, dann Ingress-Deny, selektives Allow und
+Egress-Deny einschließlich Wiederherstellung. Jeder Zustand muss dreimal
+bestätigt werden. Ein `finally`-Block entfernt den Test-Namespace. Es werden
+keine bestehenden Pods, PVCs oder Anwendungsdaten verändert. Alle Testfälle
+bestanden; der temporäre Namespace einschließlich Pods und Policies wurde
+vollständig entfernt. Bei dieser isolierten Staging-Probe wurden die
+produktiven AI-Policies noch nicht aktiviert; ihre spätere Abnahme ist unten
+dokumentiert.
+
+Der Code-Standard von `ai/network-policies.tf` ist für neue Checkouts zunächst
+`enable_ai_network_policies=false`. Im laufenden Cluster sind beide Flags
+in der lokalen, ignorierten Datei `ai/open-webui-https.auto.tfvars.json`
+dauerhaft aktiviert. Die zwei produktiven Policies setzen folgende Regeln um:
+
+| Ziel | Eingehend | Ausgehend |
+|---|---|---|
+| Open WebUI | Nur Traefik-Pods im Namespace `web`, TCP 8080 | Nur Ollama TCP 11434 und CoreDNS TCP/UDP 53 |
+| Ollama | Nur Open WebUI und die drei bestehenden Model-Pull-Jobs im Namespace `ai`, TCP 11434 | CoreDNS TCP/UDP 53 und öffentliches HTTPS TCP 443 für beauftragte Modell-Pulls; private, Loopback- und Link-local-Zielnetze ausgenommen |
+
+Namespace- und Pod-Selektor für Traefik stehen im selben Peer und gelten
+gemeinsam. Die Isolation verändert weder das Ollama-Deployment noch seine
+GPU-Zuweisung. Sie ersetzt keine Pod-/Namespace-Zugriffskontrolle und kann
+hostseitige privilegierte Zugriffe nicht ausschließen. Vor Veröffentlichung
+müssen zusätzlich die konkreten AI-Policies mit erlaubten und unerlaubten
+Clients sowie DNS, Modellliste und Chat geprüft werden.
+
+### Sichere Bereitstellungsreihenfolge
+
+Jede Phase benötigt einen vollständigen aktuellen Plan und eine ausdrückliche
+Freigabe. Ein späterer Phasenplan ist hier nur eine Vorschau; nach einem Apply
+muss wegen des geänderten States neu geplant werden. Kein `-target` verwenden.
+
+1. **Daten sichern und Ausgangslage prüfen.** Konten, Chats, Modellfreigaben,
+   PVC-/PV-/Secret-Identitäten und den GPU-Stand protokollieren. Vor einer
+   genehmigten Bereitstellung ein konsistentes Datenbank-/Datei-Backup zusammen
+   mit dem unveränderten `WEBUI_SECRET_KEY` sichern. Bestehende Website prüfen.
+2. **Staging und Access vorbereiten.** `open_webui_https_stage=staging`
+   ist der Standard. Dieser Plan enthält den Zugriffsschutz, die genehmigten
+   drei Bestandsänderungen sowie eigene Staging-TLS-Ressourcen. Kein neuer
+   DNS-Eintrag, kein Tunnel-Routing und kein Open-WebUI-Ingress in dieser Phase.
+   Nach einem separat freigegebenen Apply Token-Abgleich ohne Wertausgabe,
+   Access-Policy und Staging-Zertifikat mit `Ready=True` prüfen. Staging-
+   Zertifikate sind nicht öffentlich vertrauenswürdig und werden nie vom
+   Tunnel als Produktions-Origin verwendet.
+3. **Produktionszertifikat und privaten Ingress bereitstellen.** Nach erfolgreicher
+   Staging-Prüfung `open_webui_https_stage=production` lokal dauerhaft setzen
+   und neu planen. Eigener Produktions-Issuer und Zertifikat werden angelegt;
+   der Certificate-Waiter fordert `Ready=True`, bevor der HTTPS-Ingress folgt.
+   Das Produktionszertifikat lokal mit SNI, Hostname und vollständiger
+   Zertifikatskettenprüfung verifizieren. DNS und Tunnel-Route bleiben aus.
+4. **Netzwerk und HTTPS-Profil abnehmen.** Diese Phase ist inzwischen nach
+   separater Freigabe abgeschlossen, einschließlich praktischer Policy-Tests
+   und persönlicher Browser-Abnahme. Bei einem Neuaufbau erst nach Freigabe im AI-Root
+   `enable_ai_network_policies=true` und `open_webui_https=true` lokal
+   dauerhaft setzen, vollständigen Plan prüfen und separat freigeben.
+   Die geplante Änderung startet nur Open WebUI mit `Recreate` neu. Das HTTPS-
+   Profil setzt öffentliche URL und CORS exakt auf `https://openweb.motion1.de`,
+   beide Cookie-Secure-Flags auf `true` und SameSite auf `lax`. Proxy-Vertrauen
+   wird auf den geprüften Traefik-Pod-CIDR `10.244.0.0/24` begrenzt;
+   `open_webui_trusted_proxy_cidr` muss zum Node passen. Die Aktivierung dieses
+   Profils verlangt im Code gleichzeitig aktivierte AI-Policies.
+   Siehe [Open-WebUI-HTTPS-Konfiguration](https://docs.openwebui.com/reference/https/).
+   Danach Datenerhalt, Policies, Cookie-Flags, Anmeldung und WebSocket-/Chat-
+   Streaming lokal über HTTPS prüfen. HTTP-Port-Forward ist dann kein
+   vollwertiger Browser-Anmeldeweg mehr; Secure-Cookies nicht dafür abschalten.
+5. **Externe Freigabe gesondert genehmigen.** Erst nach gültigem Produktions-
+   zertifikat, erfolgreichem Netzwerktest, HTTPS-Abnahme und geprüftem Access
+   `open_webui_https_stage=publish` dauerhaft setzen und erneut planen. Der
+   Tunnel hängt vom HTTPS-Ingress ab und erzwingt Access-JWT-Prüfung; DNS wird
+   erst nach Tunnel-Konfiguration und Ingress angelegt. Die Veröffentlichung
+   wurde inzwischen nach separater Freigabe vorgenommen, mit exakt einem
+   neuen DNS-Eintrag, einer Tunnel-Änderung und null Löschungen.
+6. **Externe Abnahme.** Ohne Sitzung muss Access greifen; nicht erlaubte
+   Identitäten müssen abgewiesen werden. Der erlaubte Admin muss zusätzlich
+   die reguläre Open-WebUI-Anmeldung passieren. Connector-Zugriff ohne gültige
+   Access-Assertion muss scheitern. Chats, Modellfreigaben, Streaming und
+   Secure-Cookies sowie weiterhin HTTP 200 mit gültigem TLS für
+   `lab.motion1.de` prüfen. Ollama, Monitoring und API bleiben privat.
+
+Für lokale TLS-Prüfungen nach genehmigter Phase 3:
+
+```sh
+kubectl --kubeconfig=cluster/kubeconfig -n ai get issuer,certificate,ingress
+kubectl --kubeconfig=cluster/kubeconfig -n web port-forward \
+  --address=127.0.0.1 svc/traefik 8443:443
+# Zweites Terminal: keine Abschaltung der Zertifikatsprüfung.
+curl --fail --resolve openweb.motion1.de:8443:127.0.0.1 \
+  https://openweb.motion1.de:8443/ready
+```
+
+Die Phasenwahl muss nach einem genehmigten Wechsel in einer lokalen,
+ignorierten Variablendatei erhalten bleiben. Nach `production` oder `publish`
+nicht auf den Standard `staging` zurückfallen: Das würde Löschungen planen.
+Analog müssen die AI-Flags nach Aktivierung beibehalten werden. Jeder
+unerwartete Bestandswechsel oder jede Löschung bedeutet Stopp und erneute Prüfung.
+
+### Durchgeführte Staging- und Production-Abnahme
+
+| Phase / Prüfung am 29.11.2026 | Ergebnis |
+|---|---|
+| Konsistentes Backup vor Staging | Vollständiges Datenarchiv mit SQLite-Online-Snapshot und Secret-Key-Wiederherstellungsmaterial. Datei- und Datenbank-Prüfsummen sowie SQLite-Integrität validiert; Archiv `0600`, Backup-Verzeichnis `0700`, außerhalb von Git. Kein Anwendungsneustart nötig. |
+| Staging-Plan und freigegebener Apply | Exakt **6 neu, 3 geändert, 0 gelöscht**. Nur die zwei genehmigten ACME-Kontaktänderungen und die DNS-01-Revision betrafen Bestandsressourcen. |
+| Access und PIN-IdP | Erfolgreich angelegt und API-geprüft: genau die bestätigte ACME-Postfachadresse, ein PIN-IdP, acht Stunden Sitzung, HttpOnly-/Binding-Cookie, keine allgemeine Freigabe oder Bypass-Policy. |
+| CNI-Verkehrstest | Ausgangsverbindungen, Ingress-Deny, selektives Allow und Egress-Deny bestanden; vollständige Testbereinigung bestätigt. |
+| Staging-Zertifikat | `Ready=True`; DNS-Name, Staging-CA, Gültigkeit und Schlüsselpaar geprüft. |
+| Production-Phasenwahl | Dauerhaft `production` in der lokalen, ignorierten Variablendatei. |
+| Neuer vollständiger Production-Plan und freigegebener Apply | Exakt **3 neu, 0 Änderungen, 0 Löschungen**: eigener Produktions-Issuer, Produktionszertifikat und privater HTTPS-Ingress. |
+| Produktionszertifikat | `Ready=True`, SAN `openweb.motion1.de`, öffentliche Produktions-CA, gültig bis **27.02.2027, 14:29:01 CET**; privater Schlüssel und Zertifikat passen zusammen. |
+| Privater HTTPS-Ingress | Traefik über temporären Loopback-Port-Forward auf 8443 geprüft. `/`, `/ready` und `/api/config` jeweils HTTP 200; System-CA-Vertrauen und Hostname vollständig validiert. `openssl s_client -verify_hostname ... -verify_return_error` meldet Verify-Code 0. |
+| Authentifizierung | Über den privaten HTTPS-Ingress weiterhin aktiv, Registrierung geschlossen. |
+| Bestandsschutz | Bestehende Ressourcen-Spezifikationen und UIDs, alle Pod-Identitäten und Neustartzähler sowie PVCs unverändert; keine Anwendungsneustarts. Ollama-API erreichbar, drei Modell-Digests und GPU-Zuweisung unverändert. |
+| Open-WebUI-Daten | Stabile Datensatz-Prüfsummen von Konten, Authentifizierungsdaten, Chats, Nachrichten, Modellen und Freigaben erhalten. Reguläre Aktivitätszeitstempel sind vom Vergleich ausgenommen. |
+| Website | `lab.motion1.de` liefert weiter HTTP 200 mit gültiger TLS-Kette. |
+| Grenzen zum Abschluss der Production-TLS-Phase | Zu diesem Zeitpunkt noch keine produktiven AI-Policies und kein Anwendungs-HTTPS-Profil; Aktivierung erfolgte danach separat wie unten dokumentiert. Kein öffentlicher Open-WebUI-DNS-Eintrag und keine Tunnel-Erweiterung. |
+
+Die später separat genehmigte Veröffentlichung und die inzwischen erfolgreich
+abgeschlossene externe Browser-Abnahme von PR #15 sind unten dokumentiert.
+Die abschließende Merge-Freigabe gilt ausdrücklich bei erfolgreichen Prüfungen
+und null geplanten Infrastrukturänderungen; dafür ist kein weiterer Apply nötig.
+Gespeicherte Vorschaupläne aus früheren Phasen sind nach jedem weiteren Apply
+veraltet und nicht wiederzuverwenden.
+
+### Aktivierung der AI-Policies und des HTTPS-Profils
+
+Die zusätzliche Phase ist am 29.11.2026 nach einem neuen vollständigen AI-Plan
+mit exakt **2 neuen NetworkPolicies, 1 Änderung am Open-WebUI-Deployment und
+0 Löschungen** angewendet worden.
+
+`ai/open-webui-https.auto.tfvars.json` bleibt lokal, Git-ignoriert und mit
+`0600` geschützt:
+
+```json
+{
+  "enable_ai_network_policies": true,
+  "open_webui_https": true,
+  "open_webui_trusted_proxy_cidr": "10.244.0.0/24"
+}
+```
+
+Der Proxy-CIDR wurde mit dem tatsächlichen Node-Pod-CIDR und der Traefik-Pod-IP
+abgeglichen. Traefik trägt im Namespace `web` das tatsächliche Label
+`app.kubernetes.io/name=traefik`. Namespace- und Pod-Selektor müssen gemeinsam
+passen. Nur Open WebUI erhielt durch `Recreate` einen neuen Pod; dieser wurde
+mit null Container-Neustarts bereit. Bestehende Authentifizierungs-/Backend-
+Werte, Secret-Referenzen, Image, Ressourcen, Probes und PVC-Verknüpfungen blieben
+unverändert; URL, CORS, Cookie-Flags und Proxy-Vertrauen wurden ergänzt.
+
+Die tatsächlichen Regeln wurden mit drei kurzlebigen Clients in `ai` und `web`
+sowie aus den vorhandenen Anwendungs-Pods geprüft. Alle temporären Clients
+wurden anschließend vollständig entfernt:
+
+| Prüfung | Ergebnis |
+|---|---|
+| Tatsächlicher Traefik → Open WebUI | Privater HTTPS-Ingress und WebSocket-Transport erfolgreich |
+| Traefik-Label im falschen Namespace → Open WebUI | Direkter Pod- und Service-Zugriff abgewiesen |
+| Namespace `web`, aber falsches Pod-Label → Open WebUI | Abgewiesen |
+| Unberechtigte Clients aus `ai`/`web` → Ollama | Direkter Pod- beziehungsweise Service-Zugriff abgewiesen |
+| Peer mit dem vorhandenen Model-Pull-Job-Selektor → Ollama | Erlaubt, ohne ein Modell zu ziehen |
+| Derselbe Model-Pull-Peer → Open WebUI | Abgewiesen |
+| Tatsächliches Open WebUI → CoreDNS und Ollama | DNS und Modellliste mit den drei vorhandenen Modellen erfolgreich |
+| Tatsächliches Open WebUI → öffentliches TCP 443 | Abgewiesen; ein uneingeschränkter Kontrollclient erreichte dasselbe Ziel |
+| Tatsächliches Ollama → öffentliches TCP 443 | Erlaubt; reiner TCP-Erreichbarkeitstest, kein Modelldownload |
+
+HTTPS-Prüfungen verwendeten durchgehend `openweb.motion1.de` als Hostname/SNI
+und die System-CA-Vertrauensprüfung. Bereitschaft und Konfiguration lieferten
+HTTP 200; geschützte Kontodaten wiesen unauthentifizierte Anfragen ab.
+Die genaue Origin `https://openweb.motion1.de` bestand den CORS-Preflight.
+Eine fremde Origin wurde abgewiesen, ebenso deren WebSocket-Upgrade mit
+HTTP 403. Mit korrekter Origin gelangen Upgrade 101 und Engine.IO-Handshake.
+
+Die persönliche angemeldete Browser-Abnahme führte der Betreiber durch und
+bestätigte alle vier Prüfungen: bestehende Anmeldung, `Secure`-Anmeldecookies,
+WebSocket-Status 101 und fortlaufende Chatantwort. Zugangsdaten, Cookies und
+Gesprächsinhalte wurden dafür nicht an den Agenten übermittelt. Die wirksamen
+Secure-/CORS-/Proxy-Umgebungsvariablen wurden zusätzlich im Pod geprüft.
+
+Nach dem Rollout und nach der Browser-Abnahme wurden die stabilen Prüfsummen
+aller ursprünglichen Konten/Authentifizierungsdaten, vier Chats, 20 Nachrichten,
+drei Modelle und drei Modellfreigaben abgeglichen: erhalten. PVCs, Credential-
+Secret und Schlüssel, GPU-Zuweisung, Ollama-Pod und Modelldigests blieben
+unverändert. Alle übrigen Pod-UIDs und Neustartzähler blieben ebenfalls gleich.
+`lab.motion1.de` liefert weiter HTTP 200 mit gültigem TLS. Die vollständigen
+Pläne von `ai/`, `apps/` und `cluster/` meldeten jeweils Exitcode 0 ohne Drift.
+Zum Abschluss dieser Phase blieb `apps/` in `production`; Tunnel/404-Fallback
+und das Fehlen eines öffentlichen Open-WebUI-A/AAAA/CNAME-Eintrags wurden
+kontrolliert. Danach folgte die separat genehmigte Veröffentlichung.
+
+### Lokaler Browserzugang mit exakter HTTPS-Origin
+
+Der private Diagnosezugriff benötigt unabhängig von der Veröffentlichung eine
+lokale Namenszuordnung mit der Browser-Origin `https://openweb.motion1.de` am
+Standardport. Der folgende Ablauf wurde mit Chrome und normaler Zertifikats-
+prüfung getestet. Er ändert weder öffentliches DNS noch die System-Hosts-Datei.
+
+```sh
+# Nur starten, wenn der lokale Forward nicht bereits läuft:
+kubectl --kubeconfig=cluster/kubeconfig -n web port-forward \
+  --address=127.0.0.1 svc/traefik 8443:443
+
+# In einem zweiten Terminal; separates privates Browserprofil:
+google-chrome \
+  --user-data-dir="$HOME/.config/kubernetes-ai-iac/browser-https-abnahme" \
+  --no-first-run --no-default-browser-check --no-proxy-server \
+  --host-resolver-rules="MAP openweb.motion1.de 127.0.0.1:8443" \
+  https://openweb.motion1.de
+```
+
+Das Browserprofil liegt außerhalb von Git mit Modus `0700`. Für die Anmeldung
+gelten die vorhandenen Open-WebUI-Zugangsdaten. Die lokale Namenszuordnung gilt
+nur für dieses Browserprofil. Secure-Cookies, Hostname-Prüfung und strikte
+Origin-Konfiguration bleiben aktiv; es werden keine Zertifikatsprüfungen
+abgeschaltet. Diese Verbindung führt direkt zu Traefik und prüft deshalb
+Cloudflare Access nicht. Für die persönliche externe Abnahme einen normalen
+Browser ohne diese Resolver-Regel verwenden, wie im folgenden Abschnitt.
+
+### Veröffentlichung und externe Abnahme
+
+Am 29.11.2026 wurde nach erneuter Prüfung von Access, Produktionszertifikat,
+aktiven NetworkPolicies, tatsächlichen Traefik-Labels und HTTPS-Profil
+`open_webui_https_stage=publish` dauerhaft in der lokalen, Git-ignorierten
+Variablendatei gesetzt. Der neue vollständige `apps/`-Plan enthielt exakt:
+
+| Ressource | Aktion |
+|---|---|
+| `cloudflare_dns_record.open_webui[0]` | Neu: proxied CNAME für `openweb.motion1.de` auf den bestehenden Tunnel |
+| `cloudflare_zero_trust_tunnel_cloudflared_config.lab` | Änderung: ausschließlich zusätzliche Open-WebUI-Route |
+| Bestehende übrige Ressourcen | Keine Änderung, keine Löschung |
+
+Genau dieser gespeicherte Plan wurde unter der dafür erteilten Freigabe
+angewendet: **1 neu, 1 geändert, 0 gelöscht**. Die vorherige Website-Route und
+die abschließende 404-Regel sind unverändert. Access war bereits eingerichtet
+und das gültige Produktionszertifikat vorhanden, bevor die Route ergänzt und
+anschließend der DNS-Eintrag angelegt wurde.
+
+| Technische Prüfung nach Veröffentlichung | Ergebnis |
+|---|---|
+| Access | Live-API bestätigt unveränderte Anwendung und genau eine explizite E-Mail-Allow-Policy mit PIN-IdP; keine allgemeine Freigabe oder Bypass-Regel. |
+| Connector-JWT | Live-Tunnel-API und tatsächlich geladene Konfiguration im Cloudflared-Log stimmen überein: `required=true`, korrekter Teamname und ausschließlich die AUD dieser Access-Anwendung. |
+| Origin-TLS | `noTLSVerify=false`, SNI und HTTP-Host exakt `openweb.motion1.de`. Zertifikatskette und Hostname wurden zusätzlich mit dem CA-Zertifikatsspeicher des tatsächlich laufenden Cloudflared-Containers gegen den privaten Traefik-Endpunkt validiert. |
+| Ohne Access-Sitzung | `/`, `/ready`, `/api/config`, `/api/models`, `/api/v1/auths/`, `/api/tags`, `/metrics` und `/version` jeweils HTTP 302 zum Access-Login, keine Anwendungsdaten. |
+| Gefälschte Berechtigung | Ungültiger Access-Cookie sowie gefälschtes JWT mit nicht freigegebener Identität und falscher Audience als Header: weiterhin HTTP 302 zu Access. Kein Durchreichen zur Anwendung. |
+| Externer WebSocket ohne Sitzung | Upgrade-Anfrage mit korrekter HTTPS-Origin wird ebenfalls zu Access umgeleitet; kein Upgrade 101 ohne Access-Sitzung. |
+| TLS und bestehende Website | Externe Prüfungen mit normalem DNS und vollständiger Zertifikatsvalidierung. `lab.motion1.de` weiterhin HTTP 200. Produktionszertifikat im Cluster weiterhin `Ready=True` und gültig. |
+| Bestand und Daten | Alle Kubernetes-Spezifikationen und UIDs einschließlich Policies, Deployments, Services und PVCs unverändert; sämtliche Pod-UIDs und Neustartzähler gleich. Stabile Prüfsummen aller drei Konten, vier Chats, 20 Nachrichten, drei Modellfreigaben und Modell-Digests unverändert. GPU weiterhin unverändert Ollama zugewiesen. |
+| Private Dienste | Nur Website und Open WebUI in Tunnel und Ingress. Ollama und Monitoring bleiben ClusterIP ohne externe IP; Kubernetes-API-Port weiterhin ausschließlich an Loopback gebunden. Keine neuen Routen für diese Dienste. |
+| HTTPS-Profil | Exakte URL/Origin, Secure-Cookies, begrenztes Proxy-Vertrauen und Authentifizierung bleiben aktiv; Registrierung und externe KI-Provider deaktiviert. |
+| Vollständige Abschlusspläne | `apps/`, `ai/`, `cluster/`: jeweils Exitcode 0, keine Änderungen. `fmt` und `validate` erfolgreich. |
+
+Provider-Refreshs normalisieren einzelne leere Metadaten beziehungsweise
+optionale Listen von `null` zu `{}` oder `[]`. Diese Einträge verursachen
+keine geplante Infrastrukturänderung; die Live-Spezifikationen wurden zusätzlich
+mit dem Ausgangssnapshot verglichen. Es wurde dafür kein Apply ausgeführt.
+
+Die Negativtests prüfen den externen Schutz ohne gültige Access-Identität.
+Eine echte Anmeldung einer zweiten, nicht erlaubten Identität und ein isolierter
+JWT-Test direkt gegen den Connector wurden damit nicht durchgeführt. Die
+verpflichtende Connector-Prüfung ist durch die geladene Konfiguration belegt.
+Die authentifizierte externe Ende-zu-Ende-Abnahme hat der Betreiber am
+30.11.2026 erfolgreich bestätigt. Für die beiden nicht durchgeführten separaten
+Negativtests wird dadurch kein zusätzlicher Nachweis behauptet.
+
+**Externer Browser-Zugriff:**
+
+1. `https://openweb.motion1.de` in einem normalen Browser beziehungsweise
+   frischen privaten Fenster öffnen, ausdrücklich ohne die lokale
+   `--host-resolver-rules`-Zuordnung des vorherigen Testprofils und ohne
+   direkten Traefik-Port-Forward als Ziel.
+2. Cloudflare Access mit der bestätigten ACME-Postfachadresse und E-Mail-PIN
+   passieren. Nur dieses Postfach ist freigegeben; die beiden regulären
+   Open-WebUI-Konten erhalten dadurch keine externe Access-Berechtigung.
+3. Anschließend mit dem unveränderten bestehenden Open-WebUI-Konto anmelden.
+   Die Access-Postfachadresse ist keine Änderung der Open-WebUI-Anmeldekennung.
+   Konten, Chats, Modellrechte, Secure-Cookies, WebSocket und Chat-Streaming
+   über den externen Pfad prüfen. Keine PINs, Passwörter oder Cookies teilen.
+
+### Abschließende Abnahme von PR #15 am 30.11.2026
+
+Der Betreiber hat die persönliche externe Browser-Abnahme vollständig als
+erfolgreich bestätigt: Cloudflare Access und E-Mail-PIN funktionieren, die
+Anmeldung mit dem bestehenden Open-WebUI-Konto gelingt, Chatverläufe und
+Modellzugriff sind vorhanden und die KI antwortet. Dieser Nachweis stammt aus
+der persönlichen Bedienung über den externen Pfad. Es wurden dafür keine
+Zugangsdaten, PINs, Cookies oder Gesprächsinhalte an den Agenten übermittelt.
+Die frühere private Browser-Abnahme hatte bereits Secure-Cookies,
+WebSocket-Status 101 und Chat-Streaming bestätigt.
+
+| Abschließende technische Prüfung | Ergebnis |
+|---|---|
+| `cluster/`: vollständiger neuer Plan | Exitcode 0: 0 neu, 0 geändert, 0 gelöscht |
+| `apps/`: vollständiger neuer Plan | Exitcode 0: 0 neu, 0 geändert, 0 gelöscht |
+| `ai/`: vollständiger neuer Plan | Exitcode 0: 0 neu, 0 geändert, 0 gelöscht |
+| Formatierung und Validierung | `terraform fmt -check -recursive` und `terraform validate` für alle drei Roots erfolgreich |
+| Lokale Konfiguration | `publish`, aktivierte AI-NetworkPolicies und HTTPS-Profil bleiben dauerhaft in ignorierten Variablendateien erhalten |
+| Abschlussänderung | Ausschließlich README, Deployment-Dokumentation und deren Roadmaps; kein Apply, kein Neustart und keine weitere Infrastrukturänderung |
+
+Die vollständigen Abschlusspläne und Protokolle vom 30.11.2026 bleiben lokal,
+Git-ignoriert und mit Modus `0600` geschützt. Der gesamte PR einschließlich
+Commit-Patches und der abschließende Dokumentations-Diff wurden auf bekannte
+lokale Zugangsdaten und deren Base64-Kodierung, private Schlüssel, JWTs sowie
+versehentlich versionierte Variablen, Kubeconfigs, States und Plan-Dateien
+geprüft: keine Treffer.
+Nach erfolgreichen Prüfungen ist das Setzen auf Ready for Review und der Merge
+vom Betreiber ausdrücklich freigegeben; anschließend wird `main` synchronisiert.
+
+Bei fehlerhaftem Zugriffsschutz wird sofort ausschließlich die neue Open-WebUI-
+Tunnel-Route entfernt; Website-Route, 404-Fallback, Access und TLS-Prüfung bleiben
+erhalten. Die vorbereitete lokale Notfallroutine liegt außerhalb von Git.
+Ein anschließender Terraform-Rückbauplan muss DNS-/Tunnel-Differenzen ausdrücklich
+prüfen; keine Zertifikate, Konten, PVCs oder AI-Policies löschen. Im erfolgreichen
+Testlauf war keine Deaktivierung erforderlich.
+
+### Historische Planvorschauen und aktuelle Driftprüfung
+
+Die folgende Tabelle bewahrt die geprüften ursprünglichen Vorschauen vor dem
+ersten HTTPS-Apply. Sie sind kumulativ und beschreiben nicht den aktuellen
+State nach Staging und Production:
+
+| Root / Phase | Neu | Geändert | Gelöscht |
+|---|---:|---:|---:|
+| `apps/`, `staging` | 6 | 3 | 0 |
+| `apps/`, `production` | 9 | 3 | 0 |
+| `apps/`, `publish` | 10 | 4 | 0 |
+| `ai/`, damalige lokale Defaults | 0 | 0 | 0 |
+| `ai/`, HTTPS-Profil und NetworkPolicies | 2 | 1 | 0 |
+| `cluster/` | 0 | 0 | 0 |
+
+Die drei `apps/`-Bestandsänderungen sind ausschließlich die freigegebenen
+ACME-Kontaktadressen und die DNS-01-Revision 1 → 2. In `publish` kommt als
+vierte beauftragte Änderung die Erweiterung des bestehenden Tunnels hinzu.
+Im AI-HTTPS-Plan ändert sich nur das Open-WebUI-Deployment; die zwei Policies
+werden neu angelegt. Bestehende Daten- und Modell-PVCs, das Credential-Secret,
+Ollama, GPU-Plugin, Pull-Jobs, Traefik, Nginx, Monitoring und die vorhandene
+DNS-/Ingress-Konfiguration der Website werden nicht geändert.
+
+Aktuellen Stand prüfen, nach dem Laden der Env-Datei in derselben Shell.
+Die lokale Phasenwahl muss dabei `publish` bleiben. Nicht die alten
+Staging-/Vorschau-Befehle gegen den inzwischen veränderten State ausführen:
+
+```sh
+terraform fmt -check -recursive
+terraform -chdir=apps validate
+terraform -chdir=ai validate
+(umask 077; terraform -chdir=apps plan -input=false -detailed-exitcode \
+  -out=open-webui-publish-check.tfplan)
+(umask 077; terraform -chdir=ai plan -input=false -detailed-exitcode)
+terraform -chdir=cluster plan -input=false -detailed-exitcode
+```
+
+Die gespeicherten Pläne, Prüfprotokolle und lokalen Eingaben sind Git-ignoriert
+und haben `0600`. Nur Zusammenfassungen ohne Tokens und persönliche Adressen
+gehören in PR und Git. Nach der Veröffentlichungsphase melden die vollständigen
+Pläne von `ai/`, `apps/` und `cluster/` jeweils Exitcode 0 ohne Änderungen.
+Produktive NetworkPolicy-Tests und die private Browser-/Cookie-/Streaming-
+Abnahme und die persönliche externe Access-/Browser-Abnahme sind abgeschlossen.
+Die erneuten vollständigen Abschlusspläne vom 30.11.2026 melden ebenfalls
+keine Infrastrukturänderungen. Der vollständige
+ursprüngliche `apps/`-Driftcheck ist durchgeführt; die früher fehlenden
+Zugangsdaten blockieren ihn nicht mehr.
