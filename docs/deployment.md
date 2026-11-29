@@ -2,7 +2,7 @@
 
 ## Projektziel
 
-Automatisierte Bereitstellung einer lokalen Kubernetes-Infrastruktur mit Terraform, öffentlich erreichbarer Webseite, DNS, HTTPS, Monitoring und einer privaten KI-Chatplattform für mehrere Benutzer.
+Automatisierte Bereitstellung einer lokalen Kubernetes-Infrastruktur mit Terraform, öffentlich erreichbarer Webseite, DNS, HTTPS, privatem Monitoring und einer selbst gehosteten KI-Chatplattform für mehrere Benutzer mit Cloudflare-Access-geschütztem HTTPS-Zugang.
 
 Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastructure as Code.
 
@@ -22,7 +22,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 | Git / GitHub | Versionierung und CI |
 | Codex / MCP | KI-gestützte Infrastrukturverwaltung |
 | Ollama / NVIDIA CDI | Lokale GPU-beschleunigte Modellinferenz |
-| Open WebUI | Private Chatplattform mit Benutzerkonten, Modellfreigaben und persistenten Chats |
+| Open WebUI / Cloudflare Access | Chatplattform mit Benutzerkonten, Modellfreigaben, persistenten Chats und explizit freigegebenem HTTPS-Zugang |
 
 ## Roadmap
 
@@ -39,6 +39,8 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Kubernetes MCP in Codex integrieren
 - [x] Ollama mit persistenten Modellen und NVIDIA-GPU-Inferenz bereitstellen
 - [x] Open WebUI mit mehreren Benutzern und Modellfreigaben bereitstellen und Datenerhalt nach Pod-Neustart prüfen
+- [x] Open WebUI über Cloudflare Access und validiertes HTTPS veröffentlichen, AI-NetworkPolicies aktivieren und externe Browser-Abnahme abschließen
+- [ ] Kubernetes-Operator in Go zur Modellverwaltung entwickeln
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
 
@@ -57,8 +59,13 @@ bereit. Traefik leitet intern per HTTP an die beiden Nginx-Pods weiter.
 Prometheus und Grafana sind lokal per Port-Forwarding erreichbar.
 Codex liest freigegebene Kubernetes-Ressourcen über einen lokalen MCP-Prozess.
 `cluster/` verwaltet kind, `apps/` die Web-Plattform und den Cloudflare-Tunnel,
-`ai/` Ollama, das GPU-Plugin und Open WebUI. Die KI-Chatplattform bleibt lokal:
-Browser → `127.0.0.1:8080` → Port-Forward → Open-WebUI-ClusterIP → Ollama.
+`ai/` Ollama, das GPU-Plugin und Open WebUI. Die KI-Chatplattform läuft lokal
+und ist über `https://openweb.motion1.de` erreichbar:
+Browser → Cloudflare Access mit E-Mail-PIN → bestehender Tunnel → cloudflared
+mit verpflichtender Access-JWT-Prüfung → Traefik mit vollständig validiertem
+Origin-TLS → Open-WebUI-Anmeldung → interner Ollama-Service.
+AI-NetworkPolicies begrenzen die erlaubten Verbindungen. Ollama, Monitoring
+und Kubernetes-API erhalten keine öffentliche Route.
 Traefiks interner HTTP-Entrypoint bleibt als manueller Rückfallweg erhalten.
 
 ## KI-Workflow
@@ -1228,7 +1235,7 @@ ersetzt kein vollständiges Backup.
 
 ## Open WebUI: HTTPS und Cloudflare Access
 
-Stand 29.11.2026: Auf `feature/open-webui-https` sind Staging und die private
+Stand 30.11.2026: Für PR #15 sind Staging und die private
 Production-Phase nach jeweils geprüftem Plan ausdrücklich freigegeben und
 angewendet. Das Produktionszertifikat und der private HTTPS-Ingress für
 `openweb.motion1.de` wurden mit vollständiger TLS-Validierung geprüft.
@@ -1236,7 +1243,9 @@ Die produktiven AI-NetworkPolicies und das HTTPS-Profil sind nach einer
 weiteren ausdrücklichen Freigabe aktiviert und abgenommen.
 Anschließend wurde die Veröffentlichung separat genehmigt und mit exakt
 einem neuen DNS-Eintrag und einer Tunnel-Änderung ohne Löschungen angewendet.
-**Die persönliche externe Browser-Abnahme steht noch aus; kein Merge.**
+**Die persönliche externe Browser-Abnahme ist am 30.11.2026 erfolgreich
+abgeschlossen.** Der Betreiber bestätigte Access, E-Mail-PIN, bestehende
+Open-WebUI-Anmeldung, Chatverläufe, Modellzugriff und KI-Antworten.
 Die bestehenden Open-WebUI-Konten, Chats und Modellrechte bleiben erhalten.
 Access erlaubt ausschließlich das vom Betreiber bestätigte erreichbare
 Postfach, das zugleich als ACME-Kontaktadresse verwendet wird. Diese Access-
@@ -1476,9 +1485,10 @@ unerwartete Bestandswechsel oder jede Löschung bedeutet Stopp und erneute Prüf
 | Website | `lab.motion1.de` liefert weiter HTTP 200 mit gültiger TLS-Kette. |
 | Grenzen zum Abschluss der Production-TLS-Phase | Zu diesem Zeitpunkt noch keine produktiven AI-Policies und kein Anwendungs-HTTPS-Profil; Aktivierung erfolgte danach separat wie unten dokumentiert. Kein öffentlicher Open-WebUI-DNS-Eintrag und keine Tunnel-Erweiterung. |
 
-Die Codeänderungen von PR #15 bleiben zur Prüfung im Draft. Die später separat
-genehmigte Veröffentlichung ist unten dokumentiert; ein Merge wartet auf die
-persönliche externe Browser-Abnahme und eine ausdrückliche Merge-Freigabe.
+Die später separat genehmigte Veröffentlichung und die inzwischen erfolgreich
+abgeschlossene externe Browser-Abnahme von PR #15 sind unten dokumentiert.
+Die abschließende Merge-Freigabe gilt ausdrücklich bei erfolgreichen Prüfungen
+und null geplanten Infrastrukturänderungen; dafür ist kein weiterer Apply nötig.
 Gespeicherte Vorschaupläne aus früheren Phasen sind nach jedem weiteren Apply
 veraltet und nicht wiederzuverwenden.
 
@@ -1616,10 +1626,12 @@ mit dem Ausgangssnapshot verglichen. Es wurde dafür kein Apply ausgeführt.
 Die Negativtests prüfen den externen Schutz ohne gültige Access-Identität.
 Eine echte Anmeldung einer zweiten, nicht erlaubten Identität und ein isolierter
 JWT-Test direkt gegen den Connector wurden damit nicht durchgeführt. Die
-verpflichtende Connector-Prüfung ist durch die geladene Konfiguration belegt;
-die authentifizierte Ende-zu-Ende-Abnahme folgt durch den Betreiber.
+verpflichtende Connector-Prüfung ist durch die geladene Konfiguration belegt.
+Die authentifizierte externe Ende-zu-Ende-Abnahme hat der Betreiber am
+30.11.2026 erfolgreich bestätigt. Für die beiden nicht durchgeführten separaten
+Negativtests wird dadurch kein zusätzlicher Nachweis behauptet.
 
-**Persönliche externe Browser-Abnahme vor jedem Merge:**
+**Externer Browser-Zugriff:**
 
 1. `https://openweb.motion1.de` in einem normalen Browser beziehungsweise
    frischen privaten Fenster öffnen, ausdrücklich ohne die lokale
@@ -1632,11 +1644,35 @@ die authentifizierte Ende-zu-Ende-Abnahme folgt durch den Betreiber.
    Die Access-Postfachadresse ist keine Änderung der Open-WebUI-Anmeldekennung.
    Konten, Chats, Modellrechte, Secure-Cookies, WebSocket und Chat-Streaming
    über den externen Pfad prüfen. Keine PINs, Passwörter oder Cookies teilen.
-4. Wenn möglich auch die Abweisung einer echten, nicht freigegebenen eigenen
-   Identität prüfen. Die automatisierten Tests verwendeten ausschließlich
-   ungültige Assertions und haben keinen PIN-Versand ausgelöst.
-5. Ergebnis melden. PR #15 bleibt bis dahin Draft und ungemergt; ein Merge
-   benötigt danach eine ausdrückliche Freigabe.
+
+### Abschließende Abnahme von PR #15 am 30.11.2026
+
+Der Betreiber hat die persönliche externe Browser-Abnahme vollständig als
+erfolgreich bestätigt: Cloudflare Access und E-Mail-PIN funktionieren, die
+Anmeldung mit dem bestehenden Open-WebUI-Konto gelingt, Chatverläufe und
+Modellzugriff sind vorhanden und die KI antwortet. Dieser Nachweis stammt aus
+der persönlichen Bedienung über den externen Pfad. Es wurden dafür keine
+Zugangsdaten, PINs, Cookies oder Gesprächsinhalte an den Agenten übermittelt.
+Die frühere private Browser-Abnahme hatte bereits Secure-Cookies,
+WebSocket-Status 101 und Chat-Streaming bestätigt.
+
+| Abschließende technische Prüfung | Ergebnis |
+|---|---|
+| `cluster/`: vollständiger neuer Plan | Exitcode 0: 0 neu, 0 geändert, 0 gelöscht |
+| `apps/`: vollständiger neuer Plan | Exitcode 0: 0 neu, 0 geändert, 0 gelöscht |
+| `ai/`: vollständiger neuer Plan | Exitcode 0: 0 neu, 0 geändert, 0 gelöscht |
+| Formatierung und Validierung | `terraform fmt -check -recursive` und `terraform validate` für alle drei Roots erfolgreich |
+| Lokale Konfiguration | `publish`, aktivierte AI-NetworkPolicies und HTTPS-Profil bleiben dauerhaft in ignorierten Variablendateien erhalten |
+| Abschlussänderung | Ausschließlich README, Deployment-Dokumentation und deren Roadmaps; kein Apply, kein Neustart und keine weitere Infrastrukturänderung |
+
+Die vollständigen Abschlusspläne und Protokolle vom 30.11.2026 bleiben lokal,
+Git-ignoriert und mit Modus `0600` geschützt. Der gesamte PR einschließlich
+Commit-Patches und der abschließende Dokumentations-Diff wurden auf bekannte
+lokale Zugangsdaten und deren Base64-Kodierung, private Schlüssel, JWTs sowie
+versehentlich versionierte Variablen, Kubeconfigs, States und Plan-Dateien
+geprüft: keine Treffer.
+Nach erfolgreichen Prüfungen ist das Setzen auf Ready for Review und der Merge
+vom Betreiber ausdrücklich freigegeben; anschließend wird `main` synchronisiert.
 
 Bei fehlerhaftem Zugriffsschutz wird sofort ausschließlich die neue Open-WebUI-
 Tunnel-Route entfernt; Website-Route, 404-Fallback, Access und TLS-Prüfung bleiben
@@ -1687,7 +1723,8 @@ und haben `0600`. Nur Zusammenfassungen ohne Tokens und persönliche Adressen
 gehören in PR und Git. Nach der Veröffentlichungsphase melden die vollständigen
 Pläne von `ai/`, `apps/` und `cluster/` jeweils Exitcode 0 ohne Änderungen.
 Produktive NetworkPolicy-Tests und die private Browser-/Cookie-/Streaming-
-Abnahme sind abgeschlossen; die persönliche externe Access-/Browser-Abnahme
-steht vor jedem Merge noch aus. Der vollständige
+Abnahme und die persönliche externe Access-/Browser-Abnahme sind abgeschlossen.
+Die erneuten vollständigen Abschlusspläne vom 30.11.2026 melden ebenfalls
+keine Infrastrukturänderungen. Der vollständige
 ursprüngliche `apps/`-Driftcheck ist durchgeführt; die früher fehlenden
 Zugangsdaten blockieren ihn nicht mehr.

@@ -136,7 +136,7 @@ For exact versions, required environment variables, installation ordering, port-
 
 **Open WebUI acceptance — 29 November 2026:** the administrator changed the initial password and verified two regular accounts with independent logins and conversations after granting model access. A controlled replacement of only the Open WebUI pod preserved all accounts, four chats, 20 messages and three model access grants; the AI and cluster plans showed no drift. SmolLM2 rejects tool-calling requests, and optional RAG embeddings are unavailable in offline mode without a cached model. [Acceptance evidence, access and limitations →](docs/deployment.md#abnahme-und-persistenznachweis-am-29112026)
 
-Production HTTPS, AI NetworkPolicies and the Open WebUI HTTPS profile are deployed and accepted on `feature/open-webui-https`. The separately approved publication added exactly one DNS record and updated the existing tunnel, with no deletions. Unauthenticated requests, forged Access credentials and an unauthenticated WebSocket upgrade all redirect to Access. Origin TLS and the loaded connector JWT configuration are verified; `lab.motion1.de` still returns HTTP 200. Accounts, conversations, model access, PVCs and GPU allocation are preserved, and all three full Terraform plans show no changes. **Personal external browser acceptance and merge are still pending.** Use a normal browser without the private test profile's local resolver mapping. [Publication evidence and access →](docs/deployment.md#veröffentlichung-und-externe-abnahme)
+**External Open WebUI acceptance — 30 November 2026:** the operator confirmed Cloudflare Access, email PIN, the existing Open WebUI login, preserved chat history, model access and AI responses over the public HTTPS path. Production TLS, mandatory connector JWT validation, AI NetworkPolicies and the HTTPS profile are deployed. The publication added exactly one DNS record and updated the existing tunnel, with no deletions; prior negative tests redirected unauthenticated and forged requests to Access. Final full plans for `cluster/`, `apps/` and `ai/` show zero infrastructure changes; formatting and validation passed. Ollama, monitoring and the Kubernetes API remain private. [Publication evidence and access →](docs/deployment.md#veröffentlichung-und-externe-abnahme)
 
 ## Roadmap
 
@@ -151,6 +151,7 @@ Production HTTPS, AI NetworkPolicies and the Open WebUI HTTPS profile are deploy
 - [x] Provision private Ollama inference and three persistent models with Terraform.
 - [x] Validate NVIDIA CDI, GPU allocation and Ollama GPU inference.
 - [x] Deploy private Open WebUI, verify multiple users and model permissions, and confirm persistence after pod replacement.
+- [x] Publish Open WebUI through Cloudflare Access and validated HTTPS, enforce AI NetworkPolicies, and complete personal external browser acceptance.
 - [ ] Build a Kubernetes operator in Go for model management after GPU integration.
 - [ ] Add GitHub Actions for code validation.
 - [ ] Verify a complete infrastructure teardown and rebuild.
