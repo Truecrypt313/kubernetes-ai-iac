@@ -1,3 +1,20 @@
+variable "open_webui_https" {
+  description = "Enable the reviewed HTTPS URL and secure cookies before publishing. Keep false during the initial staging-only phase."
+  type        = bool
+  default     = false
+}
+
+variable "open_webui_trusted_proxy_cidr" {
+  description = "Pod CIDR containing Traefik. Must match the existing node; NetworkPolicies restrict the actual permitted proxy pods."
+  type        = string
+  default     = "10.244.0.0/24"
+
+  validation {
+    condition     = can(cidrhost(var.open_webui_trusted_proxy_cidr, 0))
+    error_message = "Supply the actual Traefik pod CIDR; wildcard proxy trust is forbidden."
+  }
+}
+
 variable "open_webui_credentials" {
   description = "Persistent local credentials, supplied through an ignored 0600 tfvars file. Never rotate the secret key implicitly."
   type = object({
@@ -100,7 +117,7 @@ resource "kubernetes_deployment_v1" "open_webui" {
           }
 
           dynamic "env" {
-            for_each = {
+            for_each = merge({
               WEBUI_AUTH                  = "true"
               ENABLE_SIGNUP               = "false"
               ENABLE_INITIAL_ADMIN_SIGNUP = "false"
@@ -115,7 +132,15 @@ resource "kubernetes_deployment_v1" "open_webui" {
               DO_NOT_TRACK                  = "true"
               ANONYMIZED_TELEMETRY          = "false"
               SCARF_NO_ANALYTICS            = "true"
-            }
+              }, var.open_webui_https ? {
+              WEBUI_URL                      = "https://openweb.motion1.de"
+              CORS_ALLOW_ORIGIN              = "https://openweb.motion1.de"
+              WEBUI_SESSION_COOKIE_SECURE    = "true"
+              WEBUI_AUTH_COOKIE_SECURE       = "true"
+              WEBUI_SESSION_COOKIE_SAME_SITE = "lax"
+              WEBUI_AUTH_COOKIE_SAME_SITE    = "lax"
+              FORWARDED_ALLOW_IPS            = var.open_webui_trusted_proxy_cidr
+            } : {})
 
             content {
               name  = env.key
@@ -188,6 +213,13 @@ resource "kubernetes_deployment_v1" "open_webui" {
   timeouts {
     create = "25m"
     update = "25m"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !var.open_webui_https || var.enable_ai_network_policies
+      error_message = "The public HTTPS profile requires the reviewed AI NetworkPolicies; verify their enforcement before applying."
+    }
   }
 }
 

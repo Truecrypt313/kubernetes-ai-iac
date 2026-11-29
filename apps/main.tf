@@ -284,7 +284,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "lab" {
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.lab.id
 
   config = {
-    ingress = [
+    ingress = concat([
       {
         hostname = kubernetes_ingress_v1.nginx.spec[0].rule[0].host
         service  = "https://${helm_release.traefik.name}.${helm_release.traefik.namespace}.svc.cluster.local:443"
@@ -292,9 +292,30 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "lab" {
           origin_server_name = kubernetes_ingress_v1.nginx_https.spec[0].rule[0].host
           no_tls_verify      = false
         }
-      },
-      { service = "http_status:404" }
-    ]
+      }
+      ], var.open_webui_https_stage == "publish" ? [{
+        hostname = local.open_webui_hostname
+        service  = "https://${helm_release.traefik.name}.${helm_release.traefik.namespace}.svc.cluster.local:443"
+        origin_request = {
+          origin_server_name = local.open_webui_hostname
+          http_host_header   = local.open_webui_hostname
+          no_tls_verify      = false
+          access = {
+            required  = true
+            team_name = var.open_webui_access_team_name
+            aud_tag   = [cloudflare_zero_trust_access_application.open_webui.aud]
+          }
+        }
+    }] : [], [{ service = "http_status:404" }])
+  }
+
+  depends_on = [kubernetes_ingress_v1.open_webui_https]
+
+  lifecycle {
+    precondition {
+      condition     = var.open_webui_https_stage != "publish" || var.open_webui_access_team_name != null
+      error_message = "Publishing requires the real Zero Trust team name for mandatory Access JWT validation."
+    }
   }
 }
 
@@ -405,7 +426,7 @@ resource "kubernetes_secret_v1" "cloudflare_dns01" {
 
   type             = "Opaque"
   data_wo          = { "api-token" = var.cloudflare_dns01_api_token }
-  data_wo_revision = 1
+  data_wo_revision = 2
 }
 
 resource "kubernetes_manifest" "letsencrypt_staging" {

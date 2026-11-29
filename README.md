@@ -135,6 +135,8 @@ For exact versions, required environment variables, installation ordering, port-
 
 **Open WebUI acceptance — 29 November 2026:** the administrator changed the initial password and verified two regular accounts with independent logins and conversations after granting model access. A controlled replacement of only the Open WebUI pod preserved all accounts, four chats, 20 messages and three model access grants; the AI and cluster plans showed no drift. SmolLM2 rejects tool-calling requests, and optional RAG embeddings are unavailable in offline mode without a cached model. [Acceptance evidence, access and limitations →](docs/deployment.md#abnahme-und-persistenznachweis-am-29112026)
 
+HTTPS access at `openweb.motion1.de` is prepared on `feature/open-webui-https` for review. The staged configuration reuses the tunnel and Traefik, adds administrator-only Cloudflare Access, automated certificates and optional AI NetworkPolicies. It has **not been applied or publicly enabled**. [Plans, deployment order and remaining live checks →](docs/deployment.md#open-webui-https-vorbereitung)
+
 ## Roadmap
 
 - [x] Remove the old infrastructure and initialize Git.
