@@ -766,12 +766,10 @@ unabhängig davon erfolgreich; die GPU-Spezifikation selbst ist gültig.
 | Ollama-GPU-Inferenz | Alle drei Modelle erfolgreich; GPU-Speicherbelegung über `/api/ps` bestätigt |
 | Bestandsschutz | Modell-Digests, PVC-/PV- und Node-Identitäten unverändert; bestehende Plattform-Pods ohne zusätzliche Neustarts |
 
-**Noch offen:** Ein vollständiger Driftcheck von `apps/` ist damit nicht belegt.
-Im separaten Terminal mit den vorhandenen Cloudflare-Umgebungsvariablen
-`terraform -chdir=apps plan -input=false -detailed-exitcode` ausführen:
-Exitcode 0 bedeutet keine Änderungen, 2 bedeutet geplante Änderungen und 1 einen
-Fehler. Kein Apply ausführen; Zugangsdaten und Plan-JSON nicht veröffentlichen.
-Die erfolgreichen Laufzeitprüfungen ersetzen diesen Terraform-Driftcheck nicht.
+**Prüfgrenze der GPU-Abnahme am 28.11.2026:** Der vollständige `apps/`-Driftcheck
+war damals mangels Cloudflare-Variablen noch offen. Er wurde am 29.11.2026
+nachgeholt; nach den genehmigten HTTPS-Phasen meldet der vollständige Plan
+keine Änderungen. Details stehen unter [HTTPS-Abnahme](#durchgeführte-staging--und-production-abnahme).
 
 Erste CPU-Referenz während der Vorbereitung: `qwen2.5:1.5b`, Digest
 `65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b`,
@@ -1202,8 +1200,9 @@ ersetzt kein vollständiges Backup.
 - `terraform fmt -check -recursive` und `validate` für `ai/`, `cluster/` und
   `apps/`: erfolgreich.
 - Vollständiger `cluster/`-Plan: keine Änderungen.
-- `apps/`: Dateien unverändert. Ein vollständiger Driftplan benötigt die hier
-  fehlenden Cloudflare-Variablen; die Validierung ersetzt diesen Nachweis nicht.
+- Bei der ursprünglichen lokalen Open-WebUI-Abnahme war der vollständige
+  `apps/`-Driftplan mangels Cloudflare-Variablen noch offen. Die unten
+  dokumentierten HTTPS-Phasen haben diesen Nachweis inzwischen ergänzt.
 - Der Erstinstallationsplan und seine lesbare Ausgabe bleiben lokale,
   ignorierte Dateien mit Modus `0600`. Ihre Inhalte wurden auf die konkreten
   Bootstrap-Credential-Werte und deren Base64-Kodierung geprüft: keine Treffer.
@@ -1220,12 +1219,16 @@ ersetzt kein vollständiges Backup.
 
 ## Open WebUI: HTTPS-Vorbereitung
 
-Stand 29.11.2026: `feature/open-webui-https` bereitet
-`https://openweb.motion1.de` zur Prüfung vor. **Kein Apply, kein Merge und keine
-externe Freigabe in diesem Meilenstein.** Open WebUI läuft weiterhin lokal im
-zuvor abgenommenen Zustand. Die beiden regulären Open-WebUI-Konten behalten
-ihre Daten und Rechte; für den künftigen externen Zugriff wurde ausschließlich
-das bestehende Administratorkonto freigegeben.
+Stand 29.11.2026: Auf `feature/open-webui-https` sind Staging und die private
+Production-Phase nach jeweils geprüftem Plan ausdrücklich freigegeben und
+angewendet. Das Produktionszertifikat und der private HTTPS-Ingress für
+`openweb.motion1.de` wurden mit vollständiger TLS-Validierung geprüft.
+**Kein öffentlicher DNS-Eintrag, keine Tunnel-Erweiterung und kein Merge.**
+Produktive AI-NetworkPolicies und das HTTPS-Profil der Anwendung bleiben aus.
+Die bestehenden Open-WebUI-Konten, Chats und Modellrechte bleiben erhalten.
+Access erlaubt ausschließlich das vom Betreiber bestätigte erreichbare
+Postfach, das zugleich als ACME-Kontaktadresse verwendet wird. Diese Access-
+Identität ändert keine Anmeldeadresse oder Rolle eines Open-WebUI-Kontos.
 
 ### Zuständigkeiten und Zugriffsschutz
 
@@ -1238,8 +1241,9 @@ das bestehende Administratorkonto freigegeben.
   Es gibt keine Domain-Wildcards, keine allgemeine Freigabe, keine Service-
   Token-Freigabe und keine Bypass-Policy. HttpOnly und Binding-Cookie sind
   aktiviert; Preflight-Bypass ist deaktiviert.
-  Die freigegebene Admin-Adresse muss ein erreichbares Postfach für den
-  E-Mail-PIN haben; eine rein lokale Anmeldekennung genügt dafür nicht.
+  Der Betreiber hat den Postfachzugriff auf die ACME-Kontaktadresse bestätigt;
+  nur diese Adresse wurde lokal für Access hinterlegt. Eine rein lokale
+  Open-WebUI-Anmeldekennung genügt nicht für den PIN-Empfang.
 - Der bestehende Tunnel erhält erst in `publish` eine zusätzliche Route.
   Sie verwendet HTTPS zu Traefik, SNI und HTTP-Host `openweb.motion1.de`,
   `no_tls_verify=false` und eine verpflichtende Prüfung des Access-JWTs durch
@@ -1271,10 +1275,10 @@ Erforderlich sind `CLOUDFLARE_API_TOKEN`, `TF_VAR_cloudflare_account_id`,
 `TF_VAR_cloudflare_zone_id`, `TF_VAR_cloudflare_dns01_api_token` und
 `TF_VAR_acme_email`. Keine Shell-Traces, `env`-Ausgaben oder ungefilterten
 Plan-JSONs veröffentlichen. Beide Tokens sind aktiv; DNS-, Tunnel-, Access-
-Anwendungs-, Policy- und IdP-Abfragen waren erfolgreich. Schreibzugriffe
-wurden nicht als Berechtigungstest ausgeführt. Für den späteren Apply werden
-zusätzlich die entsprechenden Edit-Rechte benötigt, einschließlich
-`Access: Identity Providers: Edit` für den eingebauten PIN-Login.
+Anwendungs-, Policy- und IdP-Abfragen waren erfolgreich. Das Recht
+`Access: Identity Providers: Edit` wurde vom Betreiber bestätigt und durch
+die erfolgreiche genehmigte Anlage des PIN-IdP praktisch nachgewiesen.
+Für die Berechtigungsprüfung wurden keine zusätzlichen Test-IdPs angelegt.
 
 Die Organisations-API liefert mit diesem Token HTTP 403. Der vom Betreiber
 bereitgestellte Teamname wird deshalb lokal hinterlegt; der öffentliche
@@ -1282,15 +1286,17 @@ Access-Signaturschlüssel-Endpunkt dieser Teamdomain wurde erfolgreich über
 gültiges HTTPS gelesen. Es werden keine zusätzlichen globalen API-Rechte
 für diese Abfrage verlangt.
 
-`apps/open-webui.auto.tfvars.json` enthält die eine autorisierte Admin-Adresse
+`apps/open-webui.auto.tfvars.json` enthält die eine autorisierte Operator-Adresse
 unter `open_webui_access_emails` und den reinen Teamnamen unter
 `open_webui_access_team_name`. Die Datei ist Git-ignoriert und hat `0600`.
 Reale Werte werden nicht in Dokumentation oder PR übernommen. Access-Regeln
 und ACME-Kontaktadressen können in Provider-Ausgaben oder Terraform-State
 trotz `sensitive` lesbar sein; alle Plan-/State-Dateien bleiben vertraulich.
 
-Für einen neuen Checkout diese lokale JSON-Datei mit `0600` anlegen und die
-Platzhalter ersetzen; vorhandene Dateien nicht überschreiben:
+Im aktuellen Cluster steht `open_webui_https_stage` dauerhaft auf `production`.
+Für einen vollständigen Neuaufbau diese lokale JSON-Datei mit `0600` anlegen
+und bei `staging` beginnen; Platzhalter ersetzen und vorhandene Dateien nicht
+überschreiben:
 
 ```json
 {
@@ -1302,15 +1308,17 @@ Platzhalter ersetzen; vorhandene Dateien nicht überschreiben:
 
 Der vollständige ursprüngliche `apps/`-Plan zeigte zwei Änderungen an der
 ACME-Kontaktadresse der vorhandenen Staging-/Produktions-Issuer. Diese sind
-vom Betreiber ausdrücklich für die Planung freigegeben. Außerdem unterscheidet
-sich der neue DNS-01-Token vom vorhandenen Secret. Daher wird ausschließlich
-`kubernetes_secret_v1.cloudflare_dns01.data_wo_revision` von **1 auf 2**
-erhöht. Diese dritte Bestandsänderung ist ebenfalls freigegeben. Ohne Apply
-bleibt im Cluster der alte Token bestehen. Die Revision des Tunnel-Secrets
-und das Open-WebUI-Credential-Secret werden nicht geändert.
+vom Betreiber ausdrücklich freigegeben und im Staging-Apply umgesetzt.
+Die ebenfalls freigegebene DNS-01-Token-Rotation erhöhte ausschließlich
+`kubernetes_secret_v1.cloudflare_dns01.data_wo_revision` von **1 auf 2**.
+Beide bestehenden Issuer verwenden die gewählte neue Kontaktadresse.
+Die Revision des Tunnel-Secrets und das Open-WebUI-Credential-Secret blieben
+unverändert.
 
-Für den Namespace `ai` ist ein neues Secret `open-webui-dns01-token` mit
-Write-only-Revision 1 vorgesehen. Es verwendet denselben neuen DNS-01-Token;
+Im Namespace `ai` wurde `open-webui-dns01-token` mit Write-only-Revision 1
+angelegt. Beide DNS-01-Secrets wurden ohne Wertausgabe mit dem neuen Token
+abgeglichen. Die erfolgreiche Zertifikatsausstellung bestätigt den DNS-01-
+Zugriff. Das neue Secret verwendet denselben Token;
 der vorhandene namespacegebundene Issuer in `web` wird nicht umgenutzt.
 Der Token benötigt DNS Edit und Zone Read für `motion1.de`.
 
@@ -1325,10 +1333,10 @@ die Queue-101-Regeln und ein aktiver NFQUEUE-Listener. Aktuell existieren keine
 NetworkPolicies. Die Queue-Implementierung ist **fail-open**; bei Ausfall des
 Controllers ist sie keine garantierte Zugriffssperre.
 
-Damit ist der laufende Policy-Pfad festgestellt, aber noch keine praktische
-Verkehrssperre nachgewiesen. Es wurde keine CNI-Migration durchgeführt und kein
-anderer Netzwerk-Controller installiert. Der vorbereitete Test ist bewusst
-von der lesenden Inspektion getrennt:
+Der praktische Verkehrstest wurde nach gesonderter Freigabe erfolgreich
+ausgeführt. Es wurde keine CNI-Migration durchgeführt und kein anderer
+Netzwerk-Controller installiert. Lesende Inspektion und aktiver Test bleiben
+im Werkzeug getrennt; ein erneuter aktiver Test benötigt eine Freigabe:
 
 ```sh
 # Nur lesen; bereits ausgeführt:
@@ -1343,8 +1351,9 @@ dem bereits vorhandenen Open-WebUI-Image und zwei Test-Policies. Sie prüft
 zunächst erfolgreiche Verbindungen, dann Ingress-Deny, selektives Allow und
 Egress-Deny einschließlich Wiederherstellung. Jeder Zustand muss dreimal
 bestätigt werden. Ein `finally`-Block entfernt den Test-Namespace. Es werden
-keine bestehenden Pods, PVCs oder Anwendungsdaten verändert. Diese aktive
-Probe wurde im aktuellen Auftrag ohne Apply-/Änderungsfreigabe nicht ausgeführt.
+keine bestehenden Pods, PVCs oder Anwendungsdaten verändert. Alle Testfälle
+bestanden; der temporäre Namespace einschließlich Pods und Policies wurde
+vollständig entfernt. Die produktiven AI-Policies wurden nicht aktiviert.
 
 `ai/network-policies.tf` bleibt mit `enable_ai_network_policies=false`
 standardmäßig inaktiv. Nach erfolgreicher Probe sind zwei Policies vorgesehen:
@@ -1385,8 +1394,9 @@ muss wegen des geänderten States neu geplant werden. Kein `-target` verwenden.
    der Certificate-Waiter fordert `Ready=True`, bevor der HTTPS-Ingress folgt.
    Das Produktionszertifikat lokal mit SNI, Hostname und vollständiger
    Zertifikatskettenprüfung verifizieren. DNS und Tunnel-Route bleiben aus.
-4. **Netzwerk und HTTPS-Profil abnehmen.** Die oben genannte Probe genehmigen,
-   ausführen und bei einem Fehler stoppen. Danach im AI-Root
+4. **Netzwerk und HTTPS-Profil abnehmen.** Die isolierte CNI-Probe ist bereits
+   erfolgreich abgeschlossen; die konkreten produktiven Policies und das
+   Anwendungsprofil sind noch nicht freigegeben. Erst nach separater Freigabe im AI-Root
    `enable_ai_network_policies=true` und `open_webui_https=true` lokal
    dauerhaft setzen, vollständigen Plan prüfen und separat freigeben.
    Die geplante Änderung startet nur Open WebUI mit `Recreate` neu. Das HTTPS-
@@ -1429,10 +1439,35 @@ nicht auf den Standard `staging` zurückfallen: Das würde Löschungen planen.
 Analog müssen die AI-Flags nach Aktivierung beibehalten werden. Jeder
 unerwartete Bestandswechsel oder jede Löschung bedeutet Stopp und erneute Prüfung.
 
-### Vollständige Planvorschauen und Prüfgrenzen
+### Durchgeführte Staging- und Production-Abnahme
 
-Alle Zählungen der Vorschauen beziehen sich auf denselben aktuellen State vor
-jedem HTTPS-Apply; sie sind kumulativ und werden nicht nacheinander angewendet:
+| Phase / Prüfung am 29.11.2026 | Ergebnis |
+|---|---|
+| Konsistentes Backup vor Staging | Vollständiges Datenarchiv mit SQLite-Online-Snapshot und Secret-Key-Wiederherstellungsmaterial. Datei- und Datenbank-Prüfsummen sowie SQLite-Integrität validiert; Archiv `0600`, Backup-Verzeichnis `0700`, außerhalb von Git. Kein Anwendungsneustart nötig. |
+| Staging-Plan und freigegebener Apply | Exakt **6 neu, 3 geändert, 0 gelöscht**. Nur die zwei genehmigten ACME-Kontaktänderungen und die DNS-01-Revision betrafen Bestandsressourcen. |
+| Access und PIN-IdP | Erfolgreich angelegt und API-geprüft: genau die bestätigte ACME-Postfachadresse, ein PIN-IdP, acht Stunden Sitzung, HttpOnly-/Binding-Cookie, keine allgemeine Freigabe oder Bypass-Policy. |
+| CNI-Verkehrstest | Ausgangsverbindungen, Ingress-Deny, selektives Allow und Egress-Deny bestanden; vollständige Testbereinigung bestätigt. |
+| Staging-Zertifikat | `Ready=True`; DNS-Name, Staging-CA, Gültigkeit und Schlüsselpaar geprüft. |
+| Production-Phasenwahl | Dauerhaft `production` in der lokalen, ignorierten Variablendatei. |
+| Neuer vollständiger Production-Plan und freigegebener Apply | Exakt **3 neu, 0 Änderungen, 0 Löschungen**: eigener Produktions-Issuer, Produktionszertifikat und privater HTTPS-Ingress. |
+| Produktionszertifikat | `Ready=True`, SAN `openweb.motion1.de`, öffentliche Produktions-CA, gültig bis **27.02.2027, 14:29:01 CET**; privater Schlüssel und Zertifikat passen zusammen. |
+| Privater HTTPS-Ingress | Traefik über temporären Loopback-Port-Forward auf 8443 geprüft. `/`, `/ready` und `/api/config` jeweils HTTP 200; System-CA-Vertrauen und Hostname vollständig validiert. `openssl s_client -verify_hostname ... -verify_return_error` meldet Verify-Code 0. |
+| Authentifizierung | Über den privaten HTTPS-Ingress weiterhin aktiv, Registrierung geschlossen. |
+| Bestandsschutz | Bestehende Ressourcen-Spezifikationen und UIDs, alle Pod-Identitäten und Neustartzähler sowie PVCs unverändert; keine Anwendungsneustarts. Ollama-API erreichbar, drei Modell-Digests und GPU-Zuweisung unverändert. |
+| Open-WebUI-Daten | Stabile Datensatz-Prüfsummen von Konten, Authentifizierungsdaten, Chats, Nachrichten, Modellen und Freigaben erhalten. Reguläre Aktivitätszeitstempel sind vom Vergleich ausgenommen. |
+| Website | `lab.motion1.de` liefert weiter HTTP 200 mit gültiger TLS-Kette. |
+| Grenzen | Keine produktiven AI-Policies, kein Anwendungs-HTTPS-Profil, kein öffentlicher Open-WebUI-DNS-Eintrag und keine Tunnel-Erweiterung. Temporärer Traefik-Port-Forward nach dem Test beendet; vorhandener Open-WebUI-Port-Forward bleibt erhalten. |
+
+Die Codeänderungen von PR #15 bleiben zur Prüfung im Draft. Ein Merge sowie
+die Aktivierung des AI-HTTPS-Profils, produktiver Policies und die spätere
+Veröffentlichung benötigen separate Freigaben. Die nach Staging gespeicherten
+Vorschaupläne sind nach dem Production-Apply veraltet und nicht wiederzuverwenden.
+
+### Historische Planvorschauen und aktuelle Driftprüfung
+
+Die folgende Tabelle bewahrt die geprüften ursprünglichen Vorschauen vor dem
+ersten HTTPS-Apply. Sie sind kumulativ und beschreiben nicht den aktuellen
+State nach Staging und Production:
 
 | Root / Phase | Neu | Geändert | Gelöscht |
 |---|---:|---:|---:|
@@ -1451,28 +1486,25 @@ werden neu angelegt. Bestehende Daten- und Modell-PVCs, das Credential-Secret,
 Ollama, GPU-Plugin, Pull-Jobs, Traefik, Nginx, Monitoring und die vorhandene
 DNS-/Ingress-Konfiguration der Website werden nicht geändert.
 
-Vorschauen reproduzieren, nach dem Laden der Env-Datei in derselben Shell:
+Aktuellen Stand prüfen, nach dem Laden der Env-Datei in derselben Shell.
+Die lokale Phasenwahl muss dabei `production` bleiben. Nicht die alten
+Staging-/Vorschau-Befehle gegen den inzwischen veränderten State ausführen:
 
 ```sh
 terraform fmt -check -recursive
 terraform -chdir=apps validate
 terraform -chdir=ai validate
 (umask 077; terraform -chdir=apps plan -input=false -detailed-exitcode \
-  -var=open_webui_https_stage=staging -out=open-webui-staging.tfplan)
-(umask 077; terraform -chdir=apps plan -input=false -detailed-exitcode \
-  -var=open_webui_https_stage=production -out=open-webui-production.tfplan)
-(umask 077; terraform -chdir=apps plan -input=false -detailed-exitcode \
-  -var=open_webui_https_stage=publish -out=open-webui-publish-preview.tfplan)
-(umask 077; terraform -chdir=ai plan -input=false -detailed-exitcode \
-  -var=open_webui_https=true -var=enable_ai_network_policies=true \
-  -out=open-webui-https.tfplan)
+  -out=open-webui-production-check.tfplan)
+(umask 077; terraform -chdir=ai plan -input=false -detailed-exitcode)
 terraform -chdir=cluster plan -input=false -detailed-exitcode
 ```
 
 Die gespeicherten Pläne, Prüfprotokolle und lokalen Eingaben sind Git-ignoriert
 und haben `0600`. Nur Zusammenfassungen ohne Tokens und persönliche Adressen
-gehören in PR und Git. Die Prüfungen belegen Konfiguration und Planung;
-Zertifikatsausstellung, tatsächliche Edit-Berechtigungen, aktiver NetworkPolicy-
-Verkehrstest und externer Access-/Browser-Test stehen bis zu den jeweiligen
-Freigaben aus. Der vollständige ursprüngliche `apps/`-Driftcheck ist damit
-durchgeführt; die früher fehlenden Zugangsdaten blockieren ihn nicht mehr.
+gehören in PR und Git. Die vollständigen `apps/`-Pläne nach Staging und nach
+Production melden Exitcode 0 ohne Änderungen. Produktive NetworkPolicy-
+Verkehrstests und der HTTPS-Profil-/Cookie-/Streaming-Test der Anwendung sowie
+die externe Access-/Browser-Abnahme stehen weiterhin aus. Der vollständige
+ursprüngliche `apps/`-Driftcheck ist durchgeführt; die früher fehlenden
+Zugangsdaten blockieren ihn nicht mehr.
