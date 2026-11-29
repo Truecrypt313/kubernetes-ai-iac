@@ -1077,7 +1077,10 @@ weiteren Apply ausgeführt.
 
 ### Zugriff ausschließlich über lokalen Port-Forward
 
-Die Installation läuft bereits. Bei einem Neuaufbau erst nach freigegebenem Apply:
+Die Installation läuft bereits mit aktiviertem HTTPS-Profil. Für den Browser
+den unten dokumentierten [privaten HTTPS-Zugang](#lokaler-browserzugang-mit-exakter-https-origin)
+verwenden. Die folgenden direkten HTTP-Befehle dienen der Service-Diagnose
+beziehungsweise der ursprünglichen Erstinstallation vor dem HTTPS-Profil:
 
 ```sh
 kubectl --kubeconfig=cluster/kubeconfig -n ai rollout status deployment/open-webui --timeout=20m
@@ -1087,9 +1090,10 @@ kubectl --kubeconfig=cluster/kubeconfig -n ai port-forward \
   --address=127.0.0.1 svc/open-webui 8080:8080
 ```
 
-In einem zweiten Terminal `curl --fail http://127.0.0.1:8080/ready` ausführen
-und im Browser `http://127.0.0.1:8080` öffnen. Im laufenden System das vom Admin
-geänderte Passwort beziehungsweise die eigenen Benutzer-Zugangsdaten verwenden.
+In einem zweiten Terminal kann `curl --fail http://127.0.0.1:8080/ready` die
+direkte Service-Bereitschaft prüfen. Für die Browser-Anmeldung gilt inzwischen
+die exakte HTTPS-Origin. Das vom Admin geänderte Passwort beziehungsweise die
+eigenen Benutzer-Zugangsdaten bleiben gültig.
 Die lokale Credential-Datei enthält weiterhin nur das ursprüngliche Bootstrap-
 Passwort und ermöglicht nach dessen Änderung keine aktuelle Admin-Anmeldung.
 Nur für die erste Anmeldung bei einem Neuaufbau lässt es sich lokal im eigenen
@@ -1118,10 +1122,10 @@ ein fehlendes lokal zwischengespeichertes SentenceTransformer-Embedding-Modell
 RAG-/Audio-Funktionen sind nicht Teil dieser Abnahme. Es wurden keine Modelle
 dafür heruntergeladen und keine weiteren Komponenten installiert.
 
-Es gibt keinen öffentlichen Ingress, keinen NodePort, keine Cloudflare-
-Änderung und keinen Metrics Server. Der Service ist innerhalb des Clusters
-erreichbar; ein Port-Forward wird nur an Loopback gebunden. Für den lokalen
-HTTP-Zugriff werden keine HTTPS-only-Cookies erzwungen.
+Es gibt keinen öffentlichen Open-WebUI-DNS-Eintrag, keine entsprechende
+Tunnel-Route, keinen NodePort und keinen Metrics Server. Der Service bleibt
+ClusterIP, der Traefik-Ingress privat. Port-Forwards werden nur an Loopback
+gebunden. Seit Aktivierung des HTTPS-Profils tragen die Anmeldecookies `Secure`.
 
 ### Modellfreigaben für reguläre Benutzer
 
@@ -1224,7 +1228,8 @@ Production-Phase nach jeweils geprüftem Plan ausdrücklich freigegeben und
 angewendet. Das Produktionszertifikat und der private HTTPS-Ingress für
 `openweb.motion1.de` wurden mit vollständiger TLS-Validierung geprüft.
 **Kein öffentlicher DNS-Eintrag, keine Tunnel-Erweiterung und kein Merge.**
-Produktive AI-NetworkPolicies und das HTTPS-Profil der Anwendung bleiben aus.
+Die produktiven AI-NetworkPolicies und das HTTPS-Profil sind nach einer
+weiteren ausdrücklichen Freigabe aktiviert und abgenommen.
 Die bestehenden Open-WebUI-Konten, Chats und Modellrechte bleiben erhalten.
 Access erlaubt ausschließlich das vom Betreiber bestätigte erreichbare
 Postfach, das zugleich als ACME-Kontaktadresse verwendet wird. Diese Access-
@@ -1353,10 +1358,14 @@ Egress-Deny einschließlich Wiederherstellung. Jeder Zustand muss dreimal
 bestätigt werden. Ein `finally`-Block entfernt den Test-Namespace. Es werden
 keine bestehenden Pods, PVCs oder Anwendungsdaten verändert. Alle Testfälle
 bestanden; der temporäre Namespace einschließlich Pods und Policies wurde
-vollständig entfernt. Die produktiven AI-Policies wurden nicht aktiviert.
+vollständig entfernt. Bei dieser isolierten Staging-Probe wurden die
+produktiven AI-Policies noch nicht aktiviert; ihre spätere Abnahme ist unten
+dokumentiert.
 
-`ai/network-policies.tf` bleibt mit `enable_ai_network_policies=false`
-standardmäßig inaktiv. Nach erfolgreicher Probe sind zwei Policies vorgesehen:
+Der Code-Standard von `ai/network-policies.tf` ist für neue Checkouts zunächst
+`enable_ai_network_policies=false`. Im laufenden Cluster sind beide Flags
+in der lokalen, ignorierten Datei `ai/open-webui-https.auto.tfvars.json`
+dauerhaft aktiviert. Die zwei produktiven Policies setzen folgende Regeln um:
 
 | Ziel | Eingehend | Ausgehend |
 |---|---|---|
@@ -1394,9 +1403,9 @@ muss wegen des geänderten States neu geplant werden. Kein `-target` verwenden.
    der Certificate-Waiter fordert `Ready=True`, bevor der HTTPS-Ingress folgt.
    Das Produktionszertifikat lokal mit SNI, Hostname und vollständiger
    Zertifikatskettenprüfung verifizieren. DNS und Tunnel-Route bleiben aus.
-4. **Netzwerk und HTTPS-Profil abnehmen.** Die isolierte CNI-Probe ist bereits
-   erfolgreich abgeschlossen; die konkreten produktiven Policies und das
-   Anwendungsprofil sind noch nicht freigegeben. Erst nach separater Freigabe im AI-Root
+4. **Netzwerk und HTTPS-Profil abnehmen.** Diese Phase ist inzwischen nach
+   separater Freigabe abgeschlossen, einschließlich praktischer Policy-Tests
+   und persönlicher Browser-Abnahme. Bei einem Neuaufbau erst nach Freigabe im AI-Root
    `enable_ai_network_policies=true` und `open_webui_https=true` lokal
    dauerhaft setzen, vollständigen Plan prüfen und separat freigeben.
    Die geplante Änderung startet nur Open WebUI mit `Recreate` neu. Das HTTPS-
@@ -1456,12 +1465,103 @@ unerwartete Bestandswechsel oder jede Löschung bedeutet Stopp und erneute Prüf
 | Bestandsschutz | Bestehende Ressourcen-Spezifikationen und UIDs, alle Pod-Identitäten und Neustartzähler sowie PVCs unverändert; keine Anwendungsneustarts. Ollama-API erreichbar, drei Modell-Digests und GPU-Zuweisung unverändert. |
 | Open-WebUI-Daten | Stabile Datensatz-Prüfsummen von Konten, Authentifizierungsdaten, Chats, Nachrichten, Modellen und Freigaben erhalten. Reguläre Aktivitätszeitstempel sind vom Vergleich ausgenommen. |
 | Website | `lab.motion1.de` liefert weiter HTTP 200 mit gültiger TLS-Kette. |
-| Grenzen | Keine produktiven AI-Policies, kein Anwendungs-HTTPS-Profil, kein öffentlicher Open-WebUI-DNS-Eintrag und keine Tunnel-Erweiterung. Temporärer Traefik-Port-Forward nach dem Test beendet; vorhandener Open-WebUI-Port-Forward bleibt erhalten. |
+| Grenzen zum Abschluss der Production-TLS-Phase | Zu diesem Zeitpunkt noch keine produktiven AI-Policies und kein Anwendungs-HTTPS-Profil; Aktivierung erfolgte danach separat wie unten dokumentiert. Kein öffentlicher Open-WebUI-DNS-Eintrag und keine Tunnel-Erweiterung. |
 
-Die Codeänderungen von PR #15 bleiben zur Prüfung im Draft. Ein Merge sowie
-die Aktivierung des AI-HTTPS-Profils, produktiver Policies und die spätere
-Veröffentlichung benötigen separate Freigaben. Die nach Staging gespeicherten
-Vorschaupläne sind nach dem Production-Apply veraltet und nicht wiederzuverwenden.
+Die Codeänderungen von PR #15 bleiben zur Prüfung im Draft. Ein Merge und
+die spätere Veröffentlichung benötigen weiterhin separate Freigaben.
+Gespeicherte Vorschaupläne aus früheren Phasen sind nach jedem weiteren Apply
+veraltet und nicht wiederzuverwenden.
+
+### Aktivierung der AI-Policies und des HTTPS-Profils
+
+Die zusätzliche Phase ist am 29.11.2026 nach einem neuen vollständigen AI-Plan
+mit exakt **2 neuen NetworkPolicies, 1 Änderung am Open-WebUI-Deployment und
+0 Löschungen** angewendet worden.
+
+`ai/open-webui-https.auto.tfvars.json` bleibt lokal, Git-ignoriert und mit
+`0600` geschützt:
+
+```json
+{
+  "enable_ai_network_policies": true,
+  "open_webui_https": true,
+  "open_webui_trusted_proxy_cidr": "10.244.0.0/24"
+}
+```
+
+Der Proxy-CIDR wurde mit dem tatsächlichen Node-Pod-CIDR und der Traefik-Pod-IP
+abgeglichen. Traefik trägt im Namespace `web` das tatsächliche Label
+`app.kubernetes.io/name=traefik`. Namespace- und Pod-Selektor müssen gemeinsam
+passen. Nur Open WebUI erhielt durch `Recreate` einen neuen Pod; dieser wurde
+mit null Container-Neustarts bereit. Bestehende Authentifizierungs-/Backend-
+Werte, Secret-Referenzen, Image, Ressourcen, Probes und PVC-Verknüpfungen blieben
+unverändert; URL, CORS, Cookie-Flags und Proxy-Vertrauen wurden ergänzt.
+
+Die tatsächlichen Regeln wurden mit drei kurzlebigen Clients in `ai` und `web`
+sowie aus den vorhandenen Anwendungs-Pods geprüft. Alle temporären Clients
+wurden anschließend vollständig entfernt:
+
+| Prüfung | Ergebnis |
+|---|---|
+| Tatsächlicher Traefik → Open WebUI | Privater HTTPS-Ingress und WebSocket-Transport erfolgreich |
+| Traefik-Label im falschen Namespace → Open WebUI | Direkter Pod- und Service-Zugriff abgewiesen |
+| Namespace `web`, aber falsches Pod-Label → Open WebUI | Abgewiesen |
+| Unberechtigte Clients aus `ai`/`web` → Ollama | Direkter Pod- beziehungsweise Service-Zugriff abgewiesen |
+| Peer mit dem vorhandenen Model-Pull-Job-Selektor → Ollama | Erlaubt, ohne ein Modell zu ziehen |
+| Derselbe Model-Pull-Peer → Open WebUI | Abgewiesen |
+| Tatsächliches Open WebUI → CoreDNS und Ollama | DNS und Modellliste mit den drei vorhandenen Modellen erfolgreich |
+| Tatsächliches Open WebUI → öffentliches TCP 443 | Abgewiesen; ein uneingeschränkter Kontrollclient erreichte dasselbe Ziel |
+| Tatsächliches Ollama → öffentliches TCP 443 | Erlaubt; reiner TCP-Erreichbarkeitstest, kein Modelldownload |
+
+HTTPS-Prüfungen verwendeten durchgehend `openweb.motion1.de` als Hostname/SNI
+und die System-CA-Vertrauensprüfung. Bereitschaft und Konfiguration lieferten
+HTTP 200; geschützte Kontodaten wiesen unauthentifizierte Anfragen ab.
+Die genaue Origin `https://openweb.motion1.de` bestand den CORS-Preflight.
+Eine fremde Origin wurde abgewiesen, ebenso deren WebSocket-Upgrade mit
+HTTP 403. Mit korrekter Origin gelangen Upgrade 101 und Engine.IO-Handshake.
+
+Die persönliche angemeldete Browser-Abnahme führte der Betreiber durch und
+bestätigte alle vier Prüfungen: bestehende Anmeldung, `Secure`-Anmeldecookies,
+WebSocket-Status 101 und fortlaufende Chatantwort. Zugangsdaten, Cookies und
+Gesprächsinhalte wurden dafür nicht an den Agenten übermittelt. Die wirksamen
+Secure-/CORS-/Proxy-Umgebungsvariablen wurden zusätzlich im Pod geprüft.
+
+Nach dem Rollout und nach der Browser-Abnahme wurden die stabilen Prüfsummen
+aller ursprünglichen Konten/Authentifizierungsdaten, vier Chats, 20 Nachrichten,
+drei Modelle und drei Modellfreigaben abgeglichen: erhalten. PVCs, Credential-
+Secret und Schlüssel, GPU-Zuweisung, Ollama-Pod und Modelldigests blieben
+unverändert. Alle übrigen Pod-UIDs und Neustartzähler blieben ebenfalls gleich.
+`lab.motion1.de` liefert weiter HTTP 200 mit gültigem TLS. Die vollständigen
+Pläne von `ai/`, `apps/` und `cluster/` meldeten jeweils Exitcode 0 ohne Drift.
+`apps/` bleibt dauerhaft in `production`; Tunnel/404-Fallback und das Fehlen
+eines öffentlichen Open-WebUI-A/AAAA/CNAME-Eintrags wurden kontrolliert.
+
+### Lokaler Browserzugang mit exakter HTTPS-Origin
+
+Der private Zugriff benötigt bis zur gesonderten Veröffentlichung eine lokale
+Namenszuordnung mit der Browser-Origin `https://openweb.motion1.de` am
+Standardport. Der folgende Ablauf wurde mit Chrome und normaler Zertifikats-
+prüfung getestet. Er ändert weder öffentliches DNS noch die System-Hosts-Datei.
+
+```sh
+# Nur starten, wenn der lokale Forward nicht bereits läuft:
+kubectl --kubeconfig=cluster/kubeconfig -n web port-forward \
+  --address=127.0.0.1 svc/traefik 8443:443
+
+# In einem zweiten Terminal; separates privates Browserprofil:
+google-chrome \
+  --user-data-dir="$HOME/.config/kubernetes-ai-iac/browser-https-abnahme" \
+  --no-first-run --no-default-browser-check --no-proxy-server \
+  --host-resolver-rules="MAP openweb.motion1.de 127.0.0.1:8443" \
+  https://openweb.motion1.de
+```
+
+Das Browserprofil liegt außerhalb von Git mit Modus `0700`. Für die Anmeldung
+gelten die vorhandenen Open-WebUI-Zugangsdaten. Die lokale Namenszuordnung gilt
+nur für dieses Browserprofil. Secure-Cookies, Hostname-Prüfung und strikte
+Origin-Konfiguration bleiben aktiv; es werden keine Zertifikatsprüfungen
+abgeschaltet. Die externe Access-/Browser-Abnahme folgt erst nach einer
+gesondert genehmigten Veröffentlichungsphase.
 
 ### Historische Planvorschauen und aktuelle Driftprüfung
 
@@ -1474,7 +1574,7 @@ State nach Staging und Production:
 | `apps/`, `staging` | 6 | 3 | 0 |
 | `apps/`, `production` | 9 | 3 | 0 |
 | `apps/`, `publish` | 10 | 4 | 0 |
-| `ai/`, aktuelle lokale Defaults | 0 | 0 | 0 |
+| `ai/`, damalige lokale Defaults | 0 | 0 | 0 |
 | `ai/`, HTTPS-Profil und NetworkPolicies | 2 | 1 | 0 |
 | `cluster/` | 0 | 0 | 0 |
 
@@ -1502,9 +1602,10 @@ terraform -chdir=cluster plan -input=false -detailed-exitcode
 
 Die gespeicherten Pläne, Prüfprotokolle und lokalen Eingaben sind Git-ignoriert
 und haben `0600`. Nur Zusammenfassungen ohne Tokens und persönliche Adressen
-gehören in PR und Git. Die vollständigen `apps/`-Pläne nach Staging und nach
-Production melden Exitcode 0 ohne Änderungen. Produktive NetworkPolicy-
-Verkehrstests und der HTTPS-Profil-/Cookie-/Streaming-Test der Anwendung sowie
-die externe Access-/Browser-Abnahme stehen weiterhin aus. Der vollständige
+gehören in PR und Git. Nach der AI-Policy-/HTTPS-Phase melden die vollständigen
+Pläne von `ai/`, `apps/` und `cluster/` jeweils Exitcode 0 ohne Änderungen.
+Produktive NetworkPolicy-Tests und die private Browser-/Cookie-/Streaming-
+Abnahme sind abgeschlossen; die externe Access-/Browser-Abnahme steht bis
+zur gesonderten Veröffentlichungsfreigabe aus. Der vollständige
 ursprüngliche `apps/`-Driftcheck ist durchgeführt; die früher fehlenden
 Zugangsdaten blockieren ihn nicht mehr.
