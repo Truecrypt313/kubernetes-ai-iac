@@ -920,7 +920,9 @@ geändert und zwei reguläre Benutzer angelegt; beide können sich unabhängig
 anmelden und nach Modellfreigabe mit eigenen Gesprächskontexten chatten.
 Ein kontrollierter Austausch ausschließlich des Open-WebUI-Pods hat den
 Datenerhalt bestätigt. Die vorhandene Ollama-/GPU-Konfiguration in `ai/main.tf`
-bleibt unverändert; es gibt keinen öffentlichen AI-Ingress.
+bleibt unverändert. Inzwischen ist ausschließlich Open WebUI über Access-
+geschütztes HTTPS veröffentlicht; Ollama bleibt privat. Siehe
+[Veröffentlichung und externe Abnahme](#veröffentlichung-und-externe-abnahme).
 
 ### Bereitstellung und Versionsprüfung
 
@@ -1075,10 +1077,11 @@ Driftprüfung Exitcode 0 ohne Änderungen erwartet; Exitcode 2 bedeutet geplante
 Änderungen und Exitcode 1 einen Fehler. Die abschließende Abnahme hat keinen
 weiteren Apply ausgeführt.
 
-### Zugriff ausschließlich über lokalen Port-Forward
+### Zugriff und lokale Service-Diagnose
 
 Die Installation läuft bereits mit aktiviertem HTTPS-Profil. Für den Browser
-den unten dokumentierten [privaten HTTPS-Zugang](#lokaler-browserzugang-mit-exakter-https-origin)
+den [externen Access-Zugang](#veröffentlichung-und-externe-abnahme) oder zur
+lokalen Diagnose den [privaten HTTPS-Zugang](#lokaler-browserzugang-mit-exakter-https-origin)
 verwenden. Die folgenden direkten HTTP-Befehle dienen der Service-Diagnose
 beziehungsweise der ursprünglichen Erstinstallation vor dem HTTPS-Profil:
 
@@ -1122,10 +1125,12 @@ ein fehlendes lokal zwischengespeichertes SentenceTransformer-Embedding-Modell
 RAG-/Audio-Funktionen sind nicht Teil dieser Abnahme. Es wurden keine Modelle
 dafür heruntergeladen und keine weiteren Komponenten installiert.
 
-Es gibt keinen öffentlichen Open-WebUI-DNS-Eintrag, keine entsprechende
-Tunnel-Route, keinen NodePort und keinen Metrics Server. Der Service bleibt
-ClusterIP, der Traefik-Ingress privat. Port-Forwards werden nur an Loopback
-gebunden. Seit Aktivierung des HTTPS-Profils tragen die Anmeldecookies `Secure`.
+Seit der separat genehmigten Veröffentlichungsphase gibt es einen proxied
+Open-WebUI-DNS-Eintrag und eine Access-geschützte Tunnel-Route. Es gibt keinen
+NodePort und keinen Metrics Server. Der Service und Traefik bleiben ClusterIP;
+nur der Tunnel stellt den HTTPS-Ingress extern bereit. Port-Forwards werden
+nur an Loopback gebunden. Seit Aktivierung des HTTPS-Profils tragen die
+Anmeldecookies `Secure`.
 
 ### Modellfreigaben für reguläre Benutzer
 
@@ -1221,15 +1226,17 @@ ersetzt kein vollständiges Backup.
   Abnahme und unter der Bedingung fehlerfreier technischer Prüfungen gesondert
   freigegeben; er erteilt keine Freigabe für weitere Infrastrukturänderungen.
 
-## Open WebUI: HTTPS-Vorbereitung
+## Open WebUI: HTTPS und Cloudflare Access
 
 Stand 29.11.2026: Auf `feature/open-webui-https` sind Staging und die private
 Production-Phase nach jeweils geprüftem Plan ausdrücklich freigegeben und
 angewendet. Das Produktionszertifikat und der private HTTPS-Ingress für
 `openweb.motion1.de` wurden mit vollständiger TLS-Validierung geprüft.
-**Kein öffentlicher DNS-Eintrag, keine Tunnel-Erweiterung und kein Merge.**
 Die produktiven AI-NetworkPolicies und das HTTPS-Profil sind nach einer
 weiteren ausdrücklichen Freigabe aktiviert und abgenommen.
+Anschließend wurde die Veröffentlichung separat genehmigt und mit exakt
+einem neuen DNS-Eintrag und einer Tunnel-Änderung ohne Löschungen angewendet.
+**Die persönliche externe Browser-Abnahme steht noch aus; kein Merge.**
 Die bestehenden Open-WebUI-Konten, Chats und Modellrechte bleiben erhalten.
 Access erlaubt ausschließlich das vom Betreiber bestätigte erreichbare
 Postfach, das zugleich als ACME-Kontaktadresse verwendet wird. Diese Access-
@@ -1249,12 +1256,13 @@ Identität ändert keine Anmeldeadresse oder Rolle eines Open-WebUI-Kontos.
   Der Betreiber hat den Postfachzugriff auf die ACME-Kontaktadresse bestätigt;
   nur diese Adresse wurde lokal für Access hinterlegt. Eine rein lokale
   Open-WebUI-Anmeldekennung genügt nicht für den PIN-Empfang.
-- Der bestehende Tunnel erhält erst in `publish` eine zusätzliche Route.
+- Der bestehende Tunnel erhält in der inzwischen aktivierten Phase `publish`
+  eine zusätzliche Route.
   Sie verwendet HTTPS zu Traefik, SNI und HTTP-Host `openweb.motion1.de`,
   `no_tls_verify=false` und eine verpflichtende Prüfung des Access-JWTs durch
   cloudflared mit Teamname und AUD dieser Anwendung. Die bestehende
   `lab.motion1.de`-Route und die abschließende 404-Regel bleiben erhalten.
-  Siehe [Cloudflare-Origin-Parameter](https://developers.cloudflare.com/tunnel/advanced/origin-parameters/).
+  Siehe [Cloudflare-Origin-Parameter](https://developers.cloudflare.com/tunnel/reference/origin-parameters/).
 - Access ist ein zusätzlicher Zugangsschutz. Die Anmeldung in Open WebUI
   sowie dessen Benutzer- und Modellberechtigungen bleiben bestehen.
   Trusted-Header-Login oder SSO in Open WebUI werden nicht aktiviert.
@@ -1298,7 +1306,7 @@ Reale Werte werden nicht in Dokumentation oder PR übernommen. Access-Regeln
 und ACME-Kontaktadressen können in Provider-Ausgaben oder Terraform-State
 trotz `sensitive` lesbar sein; alle Plan-/State-Dateien bleiben vertraulich.
 
-Im aktuellen Cluster steht `open_webui_https_stage` dauerhaft auf `production`.
+Im aktuellen Cluster steht `open_webui_https_stage` dauerhaft auf `publish`.
 Für einen vollständigen Neuaufbau diese lokale JSON-Datei mit `0600` anlegen
 und bei `staging` beginnen; Platzhalter ersetzen und vorhandene Dateien nicht
 überschreiben:
@@ -1423,7 +1431,8 @@ muss wegen des geänderten States neu geplant werden. Kein `-target` verwenden.
    `open_webui_https_stage=publish` dauerhaft setzen und erneut planen. Der
    Tunnel hängt vom HTTPS-Ingress ab und erzwingt Access-JWT-Prüfung; DNS wird
    erst nach Tunnel-Konfiguration und Ingress angelegt. Die Veröffentlichung
-   ist eine separate Freigabe und wurde hier nicht vorgenommen.
+   wurde inzwischen nach separater Freigabe vorgenommen, mit exakt einem
+   neuen DNS-Eintrag, einer Tunnel-Änderung und null Löschungen.
 6. **Externe Abnahme.** Ohne Sitzung muss Access greifen; nicht erlaubte
    Identitäten müssen abgewiesen werden. Der erlaubte Admin muss zusätzlich
    die reguläre Open-WebUI-Anmeldung passieren. Connector-Zugriff ohne gültige
@@ -1467,8 +1476,9 @@ unerwartete Bestandswechsel oder jede Löschung bedeutet Stopp und erneute Prüf
 | Website | `lab.motion1.de` liefert weiter HTTP 200 mit gültiger TLS-Kette. |
 | Grenzen zum Abschluss der Production-TLS-Phase | Zu diesem Zeitpunkt noch keine produktiven AI-Policies und kein Anwendungs-HTTPS-Profil; Aktivierung erfolgte danach separat wie unten dokumentiert. Kein öffentlicher Open-WebUI-DNS-Eintrag und keine Tunnel-Erweiterung. |
 
-Die Codeänderungen von PR #15 bleiben zur Prüfung im Draft. Ein Merge und
-die spätere Veröffentlichung benötigen weiterhin separate Freigaben.
+Die Codeänderungen von PR #15 bleiben zur Prüfung im Draft. Die später separat
+genehmigte Veröffentlichung ist unten dokumentiert; ein Merge wartet auf die
+persönliche externe Browser-Abnahme und eine ausdrückliche Merge-Freigabe.
 Gespeicherte Vorschaupläne aus früheren Phasen sind nach jedem weiteren Apply
 veraltet und nicht wiederzuverwenden.
 
@@ -1533,13 +1543,14 @@ Secret und Schlüssel, GPU-Zuweisung, Ollama-Pod und Modelldigests blieben
 unverändert. Alle übrigen Pod-UIDs und Neustartzähler blieben ebenfalls gleich.
 `lab.motion1.de` liefert weiter HTTP 200 mit gültigem TLS. Die vollständigen
 Pläne von `ai/`, `apps/` und `cluster/` meldeten jeweils Exitcode 0 ohne Drift.
-`apps/` bleibt dauerhaft in `production`; Tunnel/404-Fallback und das Fehlen
-eines öffentlichen Open-WebUI-A/AAAA/CNAME-Eintrags wurden kontrolliert.
+Zum Abschluss dieser Phase blieb `apps/` in `production`; Tunnel/404-Fallback
+und das Fehlen eines öffentlichen Open-WebUI-A/AAAA/CNAME-Eintrags wurden
+kontrolliert. Danach folgte die separat genehmigte Veröffentlichung.
 
 ### Lokaler Browserzugang mit exakter HTTPS-Origin
 
-Der private Zugriff benötigt bis zur gesonderten Veröffentlichung eine lokale
-Namenszuordnung mit der Browser-Origin `https://openweb.motion1.de` am
+Der private Diagnosezugriff benötigt unabhängig von der Veröffentlichung eine
+lokale Namenszuordnung mit der Browser-Origin `https://openweb.motion1.de` am
 Standardport. Der folgende Ablauf wurde mit Chrome und normaler Zertifikats-
 prüfung getestet. Er ändert weder öffentliches DNS noch die System-Hosts-Datei.
 
@@ -1560,8 +1571,79 @@ Das Browserprofil liegt außerhalb von Git mit Modus `0700`. Für die Anmeldung
 gelten die vorhandenen Open-WebUI-Zugangsdaten. Die lokale Namenszuordnung gilt
 nur für dieses Browserprofil. Secure-Cookies, Hostname-Prüfung und strikte
 Origin-Konfiguration bleiben aktiv; es werden keine Zertifikatsprüfungen
-abgeschaltet. Die externe Access-/Browser-Abnahme folgt erst nach einer
-gesondert genehmigten Veröffentlichungsphase.
+abgeschaltet. Diese Verbindung führt direkt zu Traefik und prüft deshalb
+Cloudflare Access nicht. Für die persönliche externe Abnahme einen normalen
+Browser ohne diese Resolver-Regel verwenden, wie im folgenden Abschnitt.
+
+### Veröffentlichung und externe Abnahme
+
+Am 29.11.2026 wurde nach erneuter Prüfung von Access, Produktionszertifikat,
+aktiven NetworkPolicies, tatsächlichen Traefik-Labels und HTTPS-Profil
+`open_webui_https_stage=publish` dauerhaft in der lokalen, Git-ignorierten
+Variablendatei gesetzt. Der neue vollständige `apps/`-Plan enthielt exakt:
+
+| Ressource | Aktion |
+|---|---|
+| `cloudflare_dns_record.open_webui[0]` | Neu: proxied CNAME für `openweb.motion1.de` auf den bestehenden Tunnel |
+| `cloudflare_zero_trust_tunnel_cloudflared_config.lab` | Änderung: ausschließlich zusätzliche Open-WebUI-Route |
+| Bestehende übrige Ressourcen | Keine Änderung, keine Löschung |
+
+Genau dieser gespeicherte Plan wurde unter der dafür erteilten Freigabe
+angewendet: **1 neu, 1 geändert, 0 gelöscht**. Die vorherige Website-Route und
+die abschließende 404-Regel sind unverändert. Access war bereits eingerichtet
+und das gültige Produktionszertifikat vorhanden, bevor die Route ergänzt und
+anschließend der DNS-Eintrag angelegt wurde.
+
+| Technische Prüfung nach Veröffentlichung | Ergebnis |
+|---|---|
+| Access | Live-API bestätigt unveränderte Anwendung und genau eine explizite E-Mail-Allow-Policy mit PIN-IdP; keine allgemeine Freigabe oder Bypass-Regel. |
+| Connector-JWT | Live-Tunnel-API und tatsächlich geladene Konfiguration im Cloudflared-Log stimmen überein: `required=true`, korrekter Teamname und ausschließlich die AUD dieser Access-Anwendung. |
+| Origin-TLS | `noTLSVerify=false`, SNI und HTTP-Host exakt `openweb.motion1.de`. Zertifikatskette und Hostname wurden zusätzlich mit dem CA-Zertifikatsspeicher des tatsächlich laufenden Cloudflared-Containers gegen den privaten Traefik-Endpunkt validiert. |
+| Ohne Access-Sitzung | `/`, `/ready`, `/api/config`, `/api/models`, `/api/v1/auths/`, `/api/tags`, `/metrics` und `/version` jeweils HTTP 302 zum Access-Login, keine Anwendungsdaten. |
+| Gefälschte Berechtigung | Ungültiger Access-Cookie sowie gefälschtes JWT mit nicht freigegebener Identität und falscher Audience als Header: weiterhin HTTP 302 zu Access. Kein Durchreichen zur Anwendung. |
+| Externer WebSocket ohne Sitzung | Upgrade-Anfrage mit korrekter HTTPS-Origin wird ebenfalls zu Access umgeleitet; kein Upgrade 101 ohne Access-Sitzung. |
+| TLS und bestehende Website | Externe Prüfungen mit normalem DNS und vollständiger Zertifikatsvalidierung. `lab.motion1.de` weiterhin HTTP 200. Produktionszertifikat im Cluster weiterhin `Ready=True` und gültig. |
+| Bestand und Daten | Alle Kubernetes-Spezifikationen und UIDs einschließlich Policies, Deployments, Services und PVCs unverändert; sämtliche Pod-UIDs und Neustartzähler gleich. Stabile Prüfsummen aller drei Konten, vier Chats, 20 Nachrichten, drei Modellfreigaben und Modell-Digests unverändert. GPU weiterhin unverändert Ollama zugewiesen. |
+| Private Dienste | Nur Website und Open WebUI in Tunnel und Ingress. Ollama und Monitoring bleiben ClusterIP ohne externe IP; Kubernetes-API-Port weiterhin ausschließlich an Loopback gebunden. Keine neuen Routen für diese Dienste. |
+| HTTPS-Profil | Exakte URL/Origin, Secure-Cookies, begrenztes Proxy-Vertrauen und Authentifizierung bleiben aktiv; Registrierung und externe KI-Provider deaktiviert. |
+| Vollständige Abschlusspläne | `apps/`, `ai/`, `cluster/`: jeweils Exitcode 0, keine Änderungen. `fmt` und `validate` erfolgreich. |
+
+Provider-Refreshs normalisieren einzelne leere Metadaten beziehungsweise
+optionale Listen von `null` zu `{}` oder `[]`. Diese Einträge verursachen
+keine geplante Infrastrukturänderung; die Live-Spezifikationen wurden zusätzlich
+mit dem Ausgangssnapshot verglichen. Es wurde dafür kein Apply ausgeführt.
+
+Die Negativtests prüfen den externen Schutz ohne gültige Access-Identität.
+Eine echte Anmeldung einer zweiten, nicht erlaubten Identität und ein isolierter
+JWT-Test direkt gegen den Connector wurden damit nicht durchgeführt. Die
+verpflichtende Connector-Prüfung ist durch die geladene Konfiguration belegt;
+die authentifizierte Ende-zu-Ende-Abnahme folgt durch den Betreiber.
+
+**Persönliche externe Browser-Abnahme vor jedem Merge:**
+
+1. `https://openweb.motion1.de` in einem normalen Browser beziehungsweise
+   frischen privaten Fenster öffnen, ausdrücklich ohne die lokale
+   `--host-resolver-rules`-Zuordnung des vorherigen Testprofils und ohne
+   direkten Traefik-Port-Forward als Ziel.
+2. Cloudflare Access mit der bestätigten ACME-Postfachadresse und E-Mail-PIN
+   passieren. Nur dieses Postfach ist freigegeben; die beiden regulären
+   Open-WebUI-Konten erhalten dadurch keine externe Access-Berechtigung.
+3. Anschließend mit dem unveränderten bestehenden Open-WebUI-Konto anmelden.
+   Die Access-Postfachadresse ist keine Änderung der Open-WebUI-Anmeldekennung.
+   Konten, Chats, Modellrechte, Secure-Cookies, WebSocket und Chat-Streaming
+   über den externen Pfad prüfen. Keine PINs, Passwörter oder Cookies teilen.
+4. Wenn möglich auch die Abweisung einer echten, nicht freigegebenen eigenen
+   Identität prüfen. Die automatisierten Tests verwendeten ausschließlich
+   ungültige Assertions und haben keinen PIN-Versand ausgelöst.
+5. Ergebnis melden. PR #15 bleibt bis dahin Draft und ungemergt; ein Merge
+   benötigt danach eine ausdrückliche Freigabe.
+
+Bei fehlerhaftem Zugriffsschutz wird sofort ausschließlich die neue Open-WebUI-
+Tunnel-Route entfernt; Website-Route, 404-Fallback, Access und TLS-Prüfung bleiben
+erhalten. Die vorbereitete lokale Notfallroutine liegt außerhalb von Git.
+Ein anschließender Terraform-Rückbauplan muss DNS-/Tunnel-Differenzen ausdrücklich
+prüfen; keine Zertifikate, Konten, PVCs oder AI-Policies löschen. Im erfolgreichen
+Testlauf war keine Deaktivierung erforderlich.
 
 ### Historische Planvorschauen und aktuelle Driftprüfung
 
@@ -1587,7 +1669,7 @@ Ollama, GPU-Plugin, Pull-Jobs, Traefik, Nginx, Monitoring und die vorhandene
 DNS-/Ingress-Konfiguration der Website werden nicht geändert.
 
 Aktuellen Stand prüfen, nach dem Laden der Env-Datei in derselben Shell.
-Die lokale Phasenwahl muss dabei `production` bleiben. Nicht die alten
+Die lokale Phasenwahl muss dabei `publish` bleiben. Nicht die alten
 Staging-/Vorschau-Befehle gegen den inzwischen veränderten State ausführen:
 
 ```sh
@@ -1595,17 +1677,17 @@ terraform fmt -check -recursive
 terraform -chdir=apps validate
 terraform -chdir=ai validate
 (umask 077; terraform -chdir=apps plan -input=false -detailed-exitcode \
-  -out=open-webui-production-check.tfplan)
+  -out=open-webui-publish-check.tfplan)
 (umask 077; terraform -chdir=ai plan -input=false -detailed-exitcode)
 terraform -chdir=cluster plan -input=false -detailed-exitcode
 ```
 
 Die gespeicherten Pläne, Prüfprotokolle und lokalen Eingaben sind Git-ignoriert
 und haben `0600`. Nur Zusammenfassungen ohne Tokens und persönliche Adressen
-gehören in PR und Git. Nach der AI-Policy-/HTTPS-Phase melden die vollständigen
+gehören in PR und Git. Nach der Veröffentlichungsphase melden die vollständigen
 Pläne von `ai/`, `apps/` und `cluster/` jeweils Exitcode 0 ohne Änderungen.
 Produktive NetworkPolicy-Tests und die private Browser-/Cookie-/Streaming-
-Abnahme sind abgeschlossen; die externe Access-/Browser-Abnahme steht bis
-zur gesonderten Veröffentlichungsfreigabe aus. Der vollständige
+Abnahme sind abgeschlossen; die persönliche externe Access-/Browser-Abnahme
+steht vor jedem Merge noch aus. Der vollständige
 ursprüngliche `apps/`-Driftcheck ist durchgeführt; die früher fehlenden
 Zugangsdaten blockieren ihn nicht mehr.

@@ -2,7 +2,7 @@
 
 **Infrastructure as code. Validated HTTPS. Observable workloads. AI-assisted operations.**
 
-A DevOps portfolio project that provisions a public HTTPS service and a private, self-hosted AI chat platform on a local Kubernetes cluster using Terraform and Helm. It demonstrates infrastructure delivery, operational verification and a read-only AI integration—with human approval before infrastructure changes.
+A DevOps portfolio project that provisions a public HTTPS service and an Access-protected, self-hosted AI chat platform on a local Kubernetes cluster using Terraform and Helm. It demonstrates infrastructure delivery, operational verification and a read-only AI integration—with human approval before infrastructure changes.
 
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-326CE5?style=flat-square&logo=kubernetes&logoColor=white)
 ![Terraform](https://img.shields.io/badge/Terraform-844FBA?style=flat-square&logo=terraform&logoColor=white)
@@ -30,7 +30,7 @@ A DevOps portfolio project that provisions a public HTTPS service and a private,
 | Observability | Prometheus Operator, Prometheus, Grafana, Node Exporter and kube-state-metrics, accessed privately through local port forwarding. |
 | AI-assisted operations | Codex in VS Code uses a local Kubernetes MCP server to inspect approved resources in `web` and `monitoring`. |
 | Local AI inference | Private Ollama service with persistent models, automated pull jobs and verified NVIDIA GPU inference through CDI. |
-| Multi-user AI chat | Open WebUI with authentication, admin-managed accounts and model access, separate chat contexts, and protected persistent storage; accessed through loopback port forwarding. |
+| Multi-user AI chat | Open WebUI with authentication, admin-managed accounts and model access, separate chat contexts, and protected persistent storage; HTTPS through Cloudflare Access with an explicit operator allowlist. |
 
 **Recorded verification — 27 November 2026:** public and local HTTPS returned HTTP/2 200 with valid certificates; both Nginx replicas were ready; Prometheus reported 12/12 scrape targets up. These are documented test results, not uptime or performance guarantees. [Validation records and commands →](docs/deployment.md#cloudflare-tunnel)
 
@@ -46,7 +46,7 @@ cert-manager uses Cloudflare DNS-01 validation with separate staging and product
 
 The `ai` namespace adds a private Ollama ClusterIP service and a protected model PVC. The RTX 3060 is allocated through containerd CDI and the official NVIDIA Device Plugin. All three existing models have passed GPU inference checks. A matched warm benchmark of `qwen2.5:1.5b` measured **24.25 tokens/s on CPU and 174.33 tokens/s on GPU (7.19×)**; the first GPU warm-up took about 69 seconds and is excluded from that comparison. [AI installation, measurements and limitations →](docs/deployment.md#ollama-und-optionale-nvidia-gpu-integration)
 
-Open WebUI connects only to that internal Ollama backend. Its own ClusterIP service and 10 GiB PVC keep accounts and chat history separate from Ollama's model storage. Authentication is enabled, public signup is disabled, and there is no public AI ingress. [Local chat access and model permissions →](docs/deployment.md#open-webui-lokale-chatplattform)
+Open WebUI connects only to that internal Ollama backend. Its own ClusterIP service and 10 GiB PVC keep accounts and chat history separate from Ollama's model storage. At `https://openweb.motion1.de`, Cloudflare Access requires the approved operator's email PIN before the existing Open WebUI login. The connector validates the Access JWT and Traefik's certificate for this hostname. Public signup is disabled; AI NetworkPolicies restrict traffic, and Ollama remains private. [Publication checks and browser acceptance →](docs/deployment.md#veröffentlichung-und-externe-abnahme)
 
 ## AI-assisted infrastructure workflow
 
@@ -63,6 +63,7 @@ Codex helps prepare changes and explain plans. The MCP server, [`containers/kube
 | Least privilege | Dedicated MCP ServiceAccount; `get` and `list` only for selected resource types, scoped by RoleBindings to `web` and `monitoring`. No Secrets, pod exec, pod logs or writes. |
 | Credential separation | MCP uses its own kubeconfig with a short-lived ServiceAccount token, never the administrator kubeconfig. Cloudflare DNS-01 uses a separate API token. |
 | TLS validation | Public HTTPS, an encrypted Cloudflare tunnel and validated origin HTTPS using the Let's Encrypt production certificate. |
+| AI access and isolation | One explicit Access email allowlist, no bypass, mandatory connector JWT validation, separate Open WebUI authentication and active AI NetworkPolicies. |
 | Secret management | Cloudflare API credentials come from environment variables. Kubernetes Secret writes use write-only attributes; the DNS-01 token and Open WebUI bootstrap variables are ephemeral. Open WebUI uses a persistent, protected Secret; cert-manager manages certificate keys in Kubernetes. |
 | Local secret protection | Kubeconfigs, state and saved plans are excluded from Git. Sensitive local files use mode `0600`; the tunnel token can still be present in Terraform state and plans. |
 | Change control | Reviewed feature branches, inspected Terraform plans and explicit approval before merge or apply. Providers and charts are pinned; Nginx, Traefik, cloudflared and the kind node image also use digests. |
@@ -135,7 +136,7 @@ For exact versions, required environment variables, installation ordering, port-
 
 **Open WebUI acceptance — 29 November 2026:** the administrator changed the initial password and verified two regular accounts with independent logins and conversations after granting model access. A controlled replacement of only the Open WebUI pod preserved all accounts, four chats, 20 messages and three model access grants; the AI and cluster plans showed no drift. SmolLM2 rejects tool-calling requests, and optional RAG embeddings are unavailable in offline mode without a cached model. [Acceptance evidence, access and limitations →](docs/deployment.md#abnahme-und-persistenznachweis-am-29112026)
 
-Private production HTTPS, AI NetworkPolicies and the Open WebUI HTTPS profile are deployed and accepted on `feature/open-webui-https`. Allowed and denied network paths, TLS, strict Origins and WebSocket transport passed automated checks; the operator confirmed browser login, Secure cookies and chat streaming. Accounts, conversations, model access, PVCs and GPU allocation are preserved. Cloudflare Access permits only the confirmed operator mailbox. **Public DNS, tunnel publication and merge remain unapproved.** [Acceptance evidence and local HTTPS access →](docs/deployment.md#aktivierung-der-ai-policies-und-des-https-profils)
+Production HTTPS, AI NetworkPolicies and the Open WebUI HTTPS profile are deployed and accepted on `feature/open-webui-https`. The separately approved publication added exactly one DNS record and updated the existing tunnel, with no deletions. Unauthenticated requests, forged Access credentials and an unauthenticated WebSocket upgrade all redirect to Access. Origin TLS and the loaded connector JWT configuration are verified; `lab.motion1.de` still returns HTTP 200. Accounts, conversations, model access, PVCs and GPU allocation are preserved, and all three full Terraform plans show no changes. **Personal external browser acceptance and merge are still pending.** Use a normal browser without the private test profile's local resolver mapping. [Publication evidence and access →](docs/deployment.md#veröffentlichung-und-externe-abnahme)
 
 ## Roadmap
 
