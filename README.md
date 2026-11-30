@@ -1,38 +1,35 @@
-# Kubernetes Platform Lab
+# Kubernetes AI Platform Lab
 
-**Infrastructure as code. Validated HTTPS. Observable workloads. AI-assisted operations.**
+**Self-hosted AI. GPU-accelerated inference. Infrastructure as code.**
 
-A DevOps portfolio project that provisions a public HTTPS service and an Access-protected, self-hosted AI chat platform on a local Kubernetes cluster using Terraform and Helm. It demonstrates infrastructure delivery, operational verification and a read-only AI integration—with human approval before infrastructure changes.
+A self-hosted AI platform built with Kubernetes, Terraform, Ollama and Open WebUI. Local models run on an NVIDIA RTX 3060, with multi-user chat protected by Cloudflare Access. This DevOps portfolio brings together reproducible infrastructure, persistent data, private monitoring and AI-assisted operations—with human approval before infrastructure changes.
 
-![Kubernetes](https://img.shields.io/badge/Kubernetes-326CE5?style=flat-square&logo=kubernetes&logoColor=white)
-![Terraform](https://img.shields.io/badge/Terraform-844FBA?style=flat-square&logo=terraform&logoColor=white)
-![Helm](https://img.shields.io/badge/Helm-0F1689?style=flat-square&logo=helm&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)
-![Traefik](https://img.shields.io/badge/Traefik-24A1C1?style=flat-square&logo=traefikproxy&logoColor=white)
-![Cloudflare](https://img.shields.io/badge/Cloudflare-F38020?style=flat-square&logo=cloudflare&logoColor=white)
-![cert-manager](https://img.shields.io/badge/cert--manager-0066FF?style=flat-square)
-![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?style=flat-square&logo=prometheus&logoColor=white)
-![Grafana](https://img.shields.io/badge/Grafana-F46800?style=flat-square&logo=grafana&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-read--only-334155?style=flat-square)
+[![AI-generated illustrative preview of Open WebUI in dark mode, not a live instance screenshot](docs/images/open-webui-preview.png)](docs/images/open-webui-preview.png)
 
-[**Live demo ↗**](https://lab.motion1.de) · [Architecture](#architecture) · [Deployment guide — German](docs/deployment.md) · [Roadmap](#roadmap)
+*Illustrative preview: AI-generated artwork, not a screenshot of our live instance.*
 
-> **Locally hosted:** the demo runs on a local workstation through Cloudflare Tunnel. Availability depends on the workstation and connector. It serves the default Nginx page; the infrastructure is the portfolio deliverable.
+![Kubernetes](https://img.shields.io/badge/Kubernetes-334155?style=flat-square&logo=kubernetes&logoColor=326CE5)
+![Terraform](https://img.shields.io/badge/Terraform-334155?style=flat-square&logo=terraform&logoColor=B5A0FF)
+![Docker](https://img.shields.io/badge/Docker-334155?style=flat-square&logo=docker&logoColor=2496ED)
+![NVIDIA](https://img.shields.io/badge/NVIDIA-334155?style=flat-square&logo=nvidia&logoColor=76B900)
+![Ollama](https://img.shields.io/badge/Ollama-334155?style=flat-square&logo=ollama&logoColor=white)
+![Open WebUI](https://img.shields.io/badge/Open_WebUI-334155?style=flat-square)
+![Cloudflare](https://img.shields.io/badge/Cloudflare-334155?style=flat-square&logo=cloudflare&logoColor=F38020)
 
-## What this project demonstrates
+[**Open WebUI ↗**](https://openweb.motion1.de) · [Website demo ↗](https://lab.motion1.de) · [Architecture](#architecture) · [Deployment guide — German](docs/deployment.md) · [Roadmap](#roadmap)
 
-| Area | Implemented capability |
-|---|---|
-| Infrastructure as code | Three Terraform configurations: the kind cluster, platform applications and private AI services, with pinned providers and committed lockfiles. |
-| Application delivery | Two Nginx replicas behind a ClusterIP service and Traefik HTTP/HTTPS ingress. |
-| Public access | Terraform-managed Cloudflare Tunnel and DNS, with no router port forwarding. |
-| Certificate lifecycle | cert-manager with separate Let's Encrypt staging and production issuers, DNS-01 validation and a production TLS certificate. |
-| Observability | Prometheus Operator, Prometheus, Grafana, Node Exporter and kube-state-metrics, accessed privately through local port forwarding. |
-| AI-assisted operations | Codex in VS Code uses a local Kubernetes MCP server to inspect approved resources in `web` and `monitoring`. |
-| Local AI inference | Private Ollama service with persistent models, automated pull jobs and verified NVIDIA GPU inference through CDI. |
-| Multi-user AI chat | Open WebUI with authentication, admin-managed accounts and model access, separate chat contexts, and protected persistent storage; HTTPS through Cloudflare Access with an explicit operator allowlist. |
+**Access:** Open WebUI requires the approved operator's email PIN and an existing application account. Both services run on a local workstation; availability depends on the workstation and tunnel. The public website serves the default Nginx page.
 
-**Recorded verification — 27 November 2026:** public and local HTTPS returned HTTP/2 200 with valid certificates; both Nginx replicas were ready; Prometheus reported 12/12 scrape targets up. These are documented test results, not uptime or performance guarantees. [Validation records and commands →](docs/deployment.md#cloudflare-tunnel)
+## Platform at a glance
+
+| Layer | Technologies | Implemented capabilities |
+|---|---|---|
+| Infrastructure | Kubernetes · Docker / kind · Terraform · Helm | Three Terraform roots for the cluster, platform apps and AI services; pinned providers and committed lockfiles. |
+| Inference | NVIDIA · CDI · Ollama | Verified GPU inference, three persistent local models and automated model-pull jobs behind a private ClusterIP service. |
+| Chat | Open WebUI | Multiple accounts, admin-managed model access, independent conversations and protected persistent storage. |
+| HTTPS & access | Cloudflare · Traefik · cert-manager | Explicit Access allowlist, DNS and tunnel managed as code, automated Let's Encrypt certificates and validated origin TLS; no router port forwarding. |
+| Observability | Prometheus · Grafana | Prometheus Operator, Node Exporter and kube-state-metrics; private access through local port forwarding. |
+| Operations | Codex · Kubernetes MCP | Read-only inspection of approved `web` and `monitoring` resources from VS Code; reviewed plans before infrastructure changes. |
 
 ## Architecture
 
@@ -40,7 +37,7 @@ A DevOps portfolio project that provisions a public HTTPS service and an Access-
   <img src="docs/images/architecture.png" alt="Kubernetes lab architecture" width="100%">
 </a>
 
-Cloudflare terminates browser TLS. Inside the cluster, cloudflared connects to `https://traefik.web.svc.cluster.local:443` and validates the origin certificate against **`lab.motion1.de`** (`no_tls_verify = false`). Traefik forwards HTTP to Nginx. Internal HTTP ingress remains available as a deliberate rollback option; TLS failures do not trigger an automatic downgrade.
+Cloudflare terminates browser TLS. Inside the cluster, cloudflared connects to `https://traefik.web.svc.cluster.local:443` and validates the origin certificate against **`lab.motion1.de`** (`no_tls_verify = false`). Traefik forwards HTTP to two Nginx replicas behind a ClusterIP service. Internal HTTP ingress remains available as a deliberate rollback option; TLS failures do not trigger an automatic downgrade.
 
 cert-manager uses Cloudflare DNS-01 validation with separate staging and production issuers. The monitoring stack has no public Ingress. Kubernetes MCP runs locally over stdio, using a separate ServiceAccount and kubeconfig.
 
@@ -106,6 +103,18 @@ Prometheus retains metrics for 24 hours. Prometheus and Grafana use temporary st
 
 </details>
 
+## Validation & operating limits
+
+| Recorded check | Result |
+|---|---|
+| HTTPS & monitoring · 27 November 2026 | Public and local HTTPS returned HTTP/2 200 with valid certificates; both Nginx replicas were ready; Prometheus reported 12/12 scrape targets up. [Validation records →](docs/deployment.md#cloudflare-tunnel) |
+| Persistence & user access · 29 November 2026 | The administrator changed the initial password and verified two regular accounts with independent logins and conversations after granting model access. Replacing only the Open WebUI pod preserved all accounts, four chats, 20 messages and three model access grants. AI and cluster plans showed no drift. [Acceptance evidence →](docs/deployment.md#abnahme-und-persistenznachweis-am-29112026) |
+| External access · 30 November 2026 | The operator confirmed Access, email PIN, the existing Open WebUI login, preserved chat history, model access and AI responses over public HTTPS. Prior negative tests redirected unauthenticated and forged requests to Access. Final full plans for all three Terraform roots showed zero infrastructure changes; formatting and validation passed. [Publication evidence →](docs/deployment.md#veröffentlichung-und-externe-abnahme) |
+
+The staged publication added one DNS record and updated the existing tunnel, with no deletions. Accounts, conversations, model permissions, PVCs and GPU allocation were preserved. Ollama, monitoring and the Kubernetes API remain private.
+
+SmolLM2 rejects tool-calling requests. Optional RAG embeddings are unavailable in offline mode without a cached model. These are documented limitations; the chat acceptance covers the existing Ollama models. Recorded checks describe observed results rather than uptime or performance guarantees.
+
 ## Repository structure
 
 ```text
@@ -119,7 +128,7 @@ Prometheus retains metrics for 24 hours. Prometheus and Grafana use temporary st
 │   └── .terraform.lock.hcl       # Application provider versions and checksums
 ├── ai/
 │   ├── main.tf                  # Ollama, persistent models and optional GPU plugin
-│   ├── open-webui.tf             # Private chat UI, protected data PVC and admin bootstrap
+│   ├── open-webui.tf            # Chat UI, protected data PVC and admin bootstrap
 │   ├── prepare-kind-gpu.py      # Preview or explicitly prepare the existing kind node
 │   └── .terraform.lock.hcl       # AI provider versions and checksums
 ├── labs/ollama/                 # Original CPU manifests and a separate CUDA test pod
@@ -129,14 +138,10 @@ Prometheus retains metrics for 24 hours. Prometheus and Grafana use temporary st
 ├── .gitignore                   # Keeps local credentials, state and plans out of Git
 └── docs/
     ├── deployment.md            # Full technical guide and validation history (German)
-    └── images/                  # Six reviewed screenshots from the running lab
+    └── images/                  # Diagrams, illustrative preview and six lab screenshots
 ```
 
 For exact versions, required environment variables, installation ordering, port-forward commands, TLS checks and MCP setup, see the **[deployment guide](docs/deployment.md)**. It preserves the previous technical README, including its project rules and verification history. Run its commands from the repository root.
-
-**Open WebUI acceptance — 29 November 2026:** the administrator changed the initial password and verified two regular accounts with independent logins and conversations after granting model access. A controlled replacement of only the Open WebUI pod preserved all accounts, four chats, 20 messages and three model access grants; the AI and cluster plans showed no drift. SmolLM2 rejects tool-calling requests, and optional RAG embeddings are unavailable in offline mode without a cached model. [Acceptance evidence, access and limitations →](docs/deployment.md#abnahme-und-persistenznachweis-am-29112026)
-
-**External Open WebUI acceptance — 30 November 2026:** the operator confirmed Cloudflare Access, email PIN, the existing Open WebUI login, preserved chat history, model access and AI responses over the public HTTPS path. Production TLS, mandatory connector JWT validation, AI NetworkPolicies and the HTTPS profile are deployed. The publication added exactly one DNS record and updated the existing tunnel, with no deletions; prior negative tests redirected unauthenticated and forged requests to Access. Final full plans for `cluster/`, `apps/` and `ai/` show zero infrastructure changes; formatting and validation passed. Ollama, monitoring and the Kubernetes API remain private. [Publication evidence and access →](docs/deployment.md#veröffentlichung-und-externe-abnahme)
 
 ## Roadmap
 
