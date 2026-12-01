@@ -45,7 +45,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Kubernetes Metrics API und `kubectl top` mit vollständiger TLS-Validierung bereitstellen und abnehmen
 - [x] Private Host-GPU-Telemetrie mit eingeschränktem systemd-Dienst und deklarativer Prometheus-ScrapeConfig bereitstellen und abnehmen
 - [x] Eigenes Grafana AI Infrastructure Dashboard bereitstellen und Provisionierung, Live-Abfragen und Darstellung von Version 2 technisch prüfen
-- [ ] Persönliche Browser-Abnahme des bereitgestellten AI Infrastructure Dashboards abschließen
+- [x] Persönliche Browser-Abnahme des bereitgestellten AI Infrastructure Dashboards abschließen
 - [ ] Kubernetes-Operator in Go zur Modellverwaltung entwickeln
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
@@ -1203,7 +1203,9 @@ Stand **01.12.2026**: Das eigene Dashboard ist als JSON versioniert und über
 die Terraform-ConfigMap bereitgestellt. Die getrennt freigegebene
 Darstellungsaktualisierung aus `c4a4e5b` läuft als **Dashboard-Version 2**; die
 automatische Provisionierung, sämtliche Panels und Live-Abfragen sind technisch
-geprüft. **Die persönliche Browser-Abnahme steht aus; kein Merge.**
+geprüft. **Die persönliche visuelle Abnahme ist am 01.12.2026 erfolgreich
+abgeschlossen. Der Meilenstein ist abgenommen; ein Merge ist noch nicht
+freigegeben.**
 
 ### Dateien und vorhandene Provisionierung
 
@@ -1365,8 +1367,23 @@ Folgepläne sowie `fmt -check` und `validate` sind erfolgreich:
 Bekannte Refresh-Normalisierungen leerer Provider-Felder in `cluster/` und
 `ai/` erzeugen keine geplanten Infrastrukturänderungen. Die geprüfte
 Dashboard-JSON wurde nach dem Apply nicht weiter verändert. Dieser Stand ist
-technisch geprüft; die persönliche Browser-Abnahme und ein Merge sind noch
-nicht erfolgt.
+technisch geprüft. Die anschließend erfolgreich abgeschlossene persönliche
+Abnahme ist im folgenden Abschnitt dokumentiert; ein Merge ist noch nicht
+erfolgt.
+
+### Persönliche visuelle Abnahme am 01.12.2026
+
+Der Betreiber hat die persönliche visuelle Abnahme des **Grafana AI
+Infrastructure Dashboards Version 2** ausdrücklich als erfolgreich abgeschlossen
+bestätigt. Damit sind die dokumentierte technische Prüfung und die persönliche
+visuelle Abnahme erfolgt; der Meilenstein ist abgeschlossen. Beide bestehenden
+Roadmaps kennzeichnen die Bereitstellung und persönliche Abnahme als erledigt.
+
+Dieser Abschluss aktualisiert ausschließlich Dokumentation, Roadmaps und den
+Status von PR #19. Die Dashboard-JSON, Queries, Datenquellen und bestehende
+Infrastruktur bleiben unverändert. PR #19 wird nach Git-, CI- und
+Merge-Fähigkeitsprüfung auf **Ready for Review** gesetzt. Ein Merge ist für
+diesen Schritt ausdrücklich nicht freigegeben; es erfolgt kein erneuter Apply.
 
 ### Lokaler Zugriff und persönliche Abnahme
 

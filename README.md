@@ -104,7 +104,7 @@ The approved apply added exactly one ScrapeConfig, with no updates or deletions.
 
 The versioned [AI Infrastructure dashboard](dashboards/ai-infrastructure.json) brings host GPU history, node CPU/RAM, Ollama and Open WebUI resource usage, requests/limits, pod health and collection status into one view. It uses the existing Prometheus datasource and Grafana dashboard sidecar, with a stable UID and a default one-hour time range. Host GPU readings are explicitly separated from application metrics; missing data stays missing, and unhealthy or stale GPU readings appear as gaps.
 
-**Version 2 is deployed and technically verified as of 1 December 2026.** The existing sidecar loaded the approved presentation update automatically. All 30 panels render with short labels, readable stat values and explicit timeline states; 28 instant and 19 historical queries passed through Grafana. The 24 original dashboards are preserved, with **25 dashboards and 13/13 targets UP** in total. Final full plans for all three roots showed no changes. **Personal browser acceptance is pending.** [Provisioning, technical acceptance and local access →](docs/deployment.md#grafana-ai-infrastructure-dashboard)
+**Version 2 is deployed and technically verified as of 1 December 2026.** The existing sidecar loaded the approved presentation update automatically. All 30 panels render with short labels, readable stat values and explicit timeline states; 28 instant and 19 historical queries passed through Grafana. The 24 original dashboards are preserved, with **25 dashboards and 13/13 targets UP** in total. Final full plans for all three roots showed no changes. **The operator completed personal visual acceptance successfully on 1 December 2026.** [Provisioning, technical acceptance and local access →](docs/deployment.md#grafana-ai-infrastructure-dashboard)
 
 <details>
 <summary><strong>View delivery evidence: Cloudflare, website and Kubernetes MCP</strong></summary>
@@ -185,7 +185,7 @@ For exact versions, required environment variables, installation ordering, port-
 - [x] Deploy and accept the Kubernetes Metrics API and `kubectl top` with validated TLS.
 - [x] Deploy and accept private host GPU telemetry with a restricted systemd service and declarative Prometheus ScrapeConfig.
 - [x] Deploy the versioned AI Infrastructure Grafana dashboard and verify provisioning, live queries and version 2 presentation.
-- [ ] Complete personal browser acceptance of the deployed AI Infrastructure dashboard.
+- [x] Complete personal browser acceptance of the deployed AI Infrastructure dashboard.
 - [ ] Build a Kubernetes operator in Go for model management after GPU integration.
 - [ ] Add GitHub Actions for code validation.
 - [ ] Verify a complete infrastructure teardown and rebuild.
