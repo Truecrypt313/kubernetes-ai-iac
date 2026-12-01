@@ -19,6 +19,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 | Cloudflare DNS | DNS-Verwaltung |
 | cert-manager / Let's Encrypt | Automatische TLS-Zertifikate |
 | Prometheus Operator / Grafana | Monitoring |
+| Kubernetes Metrics Server | Vorbereitete private CPU-/RAM-Metrics-API für `kubectl top`; noch nicht bereitgestellt |
 | Git / GitHub | Versionierung und CI |
 | Codex / MCP | KI-gestützte Infrastrukturverwaltung |
 | Ollama / NVIDIA CDI | Lokale GPU-beschleunigte Modellinferenz |
@@ -40,6 +41,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Ollama mit persistenten Modellen und NVIDIA-GPU-Inferenz bereitstellen
 - [x] Open WebUI mit mehreren Benutzern und Modellfreigaben bereitstellen und Datenerhalt nach Pod-Neustart prüfen
 - [x] Open WebUI über Cloudflare Access und validiertes HTTPS veröffentlichen, AI-NetworkPolicies aktivieren und externe Browser-Abnahme abschließen
+- [ ] Kubernetes Metrics API und `kubectl top` bereitstellen und abnehmen; Terraform-Integration vorbereitet, Freigabe offen
 - [ ] Kubernetes-Operator in Go zur Modellverwaltung entwickeln
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
@@ -468,6 +470,235 @@ printf '\n'
 
 Helm installiert die Monitoring-CRDs beim ersten Apply. Beim Entfernen des
 Releases bleiben die CRDs bis zum vollständigen Cluster-Abbau bestehen.
+
+## Kubernetes Metrics Server: vorbereitete Integration
+
+Stand **01.12.2026**: Die Integration ist auf `feature/metrics-server` zur Prüfung
+vorbereitet. **Kein Apply und kein Merge.** Im bestehenden Cluster gibt es noch
+keinen Metrics Server und keinen APIService `v1beta1.metrics.k8s.io`.
+Die folgenden Abnahmekommandos beschreiben die spätere Bereitstellung und sind
+kein Nachweis bereits verfügbarer Nutzungsmetriken.
+
+### Funktion, Architektur und Versionen
+
+Metrics Server liest regelmäßig `/metrics/resource` vom authentifizierten
+Kubelet-Endpunkt und hält aktuelle CPU-/RAM-Werte im Arbeitsspeicher vor.
+`kubectl top` fragt diese über die Aggregation Layer des Kubernetes-API-Servers
+ab. CPU wird als Nutzungsrate, RAM als Working Set erfasst. Es gibt keine
+historischen Zeitreihen, GPU-Metriken oder zusätzliche Autoscaler. Der bestehende
+Prometheus-/Grafana-Stack bleibt für Monitoring und Dashboards zuständig.
+Siehe [Resource metrics pipeline](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/).
+
+```text
+kubectl top -> Kubernetes API -> HTTPS -> Metrics Server (kube-system)
+                                             |
+                                             +-> HTTPS -> Kubelet:10250/metrics/resource
+```
+
+Beide HTTPS-Verbindungen validieren die jeweilige Zertifikatskette und den
+Zielnamen. Service und Pod bleiben clusterintern; kein Ingress, NodePort,
+HostNetwork oder Cloudflare-Routing.
+
+`apps/metrics-server.tf` ergänzt die bestehende Konfiguration ohne neue
+Provider. Das offizielle [Chart 3.14.0](https://github.com/kubernetes-sigs/metrics-server/releases/tag/metrics-server-helm-chart-3.14.0)
+aus `https://kubernetes-sigs.github.io/metrics-server/` enthält Metrics Server
+`0.9.0`. Dessen [Kompatibilitätsmatrix](https://github.com/kubernetes-sigs/metrics-server/blob/v0.9.0/README.md#compatibility-matrix)
+unterstützt Kubernetes ab 1.34; der Cluster läuft mit 1.35.8. Chart-Archiv und
+Multi-Plattform-Image wurden gegen den offiziellen Repository-Index
+beziehungsweise Registry-Manifest geprüft. Das Image ist zusätzlich fixiert:
+
+```text
+registry.k8s.io/metrics-server/metrics-server:v0.9.0@sha256:d9862115e7c7881280d3d75ca26bda8ffc0fc213315979575bf23ce9826205c0
+```
+
+| Einstellung | Geplanter Wert |
+|---|---|
+| Release / Namespace | `metrics-server` / bestehendes `kube-system` |
+| Replikas | 1, passend zum einzelnen kind-Node |
+| Service | `ClusterIP`, 443 → Pod-Port 10250 |
+| CPU | Request 100m, Limit 500m |
+| RAM | Request 200Mi, Limit 256Mi |
+| Erfassung | Alle 15 Sekunden, Kubelet-Port aus dem Node-Status |
+| Adresswahl | Ausschließlich `Hostname`, passend zum Kubelet-DNS-SAN |
+| Kubelet-Vertrauen | Eigene ConfigMap `metrics-server-kubelet-ca`, schreibgeschützt im Pod unter `/etc/kubelet-ca`; `--kubelet-certificate-authority=/etc/kubelet-ca/ca.crt` |
+| APIService-TLS | `insecureSkipTLSVerify=false`; cert-manager-injizierte CA |
+| Serving-Zertifikat | Chart-eigener SelfSigned-Issuer und Certificate; 90 Tage Laufzeit, Erneuerung 15 Tage vor Ablauf |
+| Pod-Sicherheit | Upstream: Non-root, schreibgeschütztes Root-Dateisystem, kein Privilege Escalation, alle Linux-Capabilities entfernt, Seccomp `RuntimeDefault` |
+| Probes | Upstream-HTTPS-Liveness `/livez` und Readiness `/readyz` |
+| Helm-Schutz | `wait=true`, `atomic=true`, Timeout 300 Sekunden |
+| Optionale Komponenten | Addon Resizer, Prometheus-Metrikfreigabe und ServiceMonitor deaktiviert |
+
+Die Requests entsprechen der Upstream-Ausgangskonfiguration; Limits begrenzen
+den zusätzlichen Verbrauch im kleinen Cluster. Bei späterem Wachstum anhand
+der tatsächlichen Nutzung prüfen, statt diese Werte ungeprüft zu übernehmen.
+
+Das Chart rendert **elf neue direkte Kubernetes-Objekte**: Deployment, Service,
+ServiceAccount, zwei ClusterRoles, zwei ClusterRoleBindings, ein RoleBinding,
+APIService, Certificate und Issuer. Hinzu kommt die Terraform-ConfigMap.
+cert-manager erzeugt danach das zugehörige TLS-Secret und verwaltet dessen
+Erneuerung. Es wird keine neue cert-manager-Installation angelegt.
+
+Die Chart-RBAC-Regeln beschränken sich auf erforderliche lesende Zugriffe auf
+Nodes/Metriken, Pods, Namespaces und ConfigMaps sowie die Standard-Delegation
+für Authentifizierung/Autorisierung. Keine Secrets-Leserechte, Wildcards oder
+cluster-admin-Bindung für den Metrics-Server-ServiceAccount. Der neue aggregierte
+Metrics-Reader erweitert die Standardrollen `admin`, `edit` und `view` um
+lesenden Zugriff auf die Metrics API. Bestehende MCP-Rechte bleiben unverändert.
+
+### kind-TLS: geprüfter Vertrauensweg
+
+Die Vorprüfung fand einen bereiten Node mit Kubelet-Port 10250, aktivierter
+Webhook-Authentifizierung und -Autorisierung sowie abgeschalteten anonymen
+Zugriffen. Der API-Server besitzt die Aggregation-/Front-Proxy-Konfiguration.
+Die bestehende Kubelet-Serving-Kette verwendet eine eigene selbst signierte CA,
+nicht die Kubernetes-Cluster-CA. Das Zertifikat enthält den Node-Hostnamen als
+DNS-SAN, aber keine IP-SAN. Die Standardverbindung zur InternalIP mit der
+Cluster-CA würde deshalb scheitern.
+
+Der Node-Hostname ist bereits aus den vorhandenen Pods über die bestehende
+DNS-Konfiguration auflösbar. Die öffentliche Kubelet-CA wurde über den
+vertrauenswürdigen lokalen Docker-Zugriff aus dem bestehenden kind-Node gelesen.
+Kette und exakter Hostname wurden damit erfolgreich validiert, zusätzlich aus
+einem vorhandenen, nicht isolierten Monitoring-Pod. Die anonyme Anfrage an
+`/metrics/resource` wurde erwartungsgemäß mit HTTP 401 abgewiesen. Es wurde
+kein Test-Pod angelegt und keine bestehende Konfiguration geändert.
+
+Die lokale Datei `apps/metrics-server.auto.tfvars.json` enthält ausschließlich
+`metrics_server_kubelet_ca_pem`, ist Git-ignoriert und hat Modus `0600`. Es ist
+ein **öffentlicher Vertrauensanker, kein privater Schlüssel**; `sensitive` im
+Terraform-Input vermeidet lediglich eine lange PEM-Ausgabe im Plan.
+Der folgende Vorbereitungsablauf verwendet Python-Standardbibliothek und
+OpenSSL, liest nur öffentliche Zertifikate, prüft sie vor dem lokalen Speichern
+und verändert weder Kubelet noch Cluster. Im Projektverzeichnis ausführen:
+
+```sh
+python3 - <<'PY'
+import json, os, pathlib, re, socket, ssl, subprocess
+
+nodes = json.loads(subprocess.check_output([
+    'kubectl', '--kubeconfig=cluster/kubeconfig', 'get', 'nodes', '-o', 'json'
+]))['items']
+assert len(nodes) == 1, 'Dieses Verfahren gilt für den einzelnen kind-Node.'
+node = nodes[0]
+addresses = {a['type']: a['address'] for a in node['status']['addresses']}
+chain = subprocess.check_output([
+    'docker', 'exec', node['metadata']['name'],
+    'cat', '/var/lib/kubelet/pki/kubelet.crt'
+])
+roots = []
+for cert in re.findall(
+    b'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----', chain, re.S
+):
+    info = subprocess.check_output([
+        'openssl', 'x509', '-noout', '-subject', '-issuer',
+        '-ext', 'basicConstraints', '-nameopt', 'RFC2253'
+    ], input=cert).decode()
+    subject = next(l.split('=', 1)[1] for l in info.splitlines() if l.startswith('subject='))
+    issuer = next(l.split('=', 1)[1] for l in info.splitlines() if l.startswith('issuer='))
+    if subject == issuer and 'CA:TRUE' in info:
+        roots.append(cert.decode() + '\n')
+assert len(roots) == 1, 'Eindeutige öffentliche Kubelet-CA erforderlich.'
+ca = roots[0]
+context = ssl.create_default_context(cadata=ca)
+port = node['status']['daemonEndpoints']['kubeletEndpoint']['Port']
+with context.wrap_socket(
+    socket.create_connection((addresses['InternalIP'], port), timeout=10),
+    server_hostname=addresses['Hostname']
+):
+    pass
+path = pathlib.Path('apps/metrics-server.auto.tfvars.json')
+values = json.loads(path.read_text()) if path.exists() else {}
+values['metrics_server_kubelet_ca_pem'] = ca
+with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as stream:
+    os.fchmod(stream.fileno(), 0o600)
+    stream.write(json.dumps(values, indent=2) + '\n')
+print('Öffentliche CA geprüft und lokal gespeichert; keine Clusteränderung.')
+PY
+```
+
+Nach einem Node-Neuaufbau oder CA-Wechsel diesen Vertrauensanker erneut aus dem
+vertrauenswürdigen Node lesen, prüfen und die ConfigMap-Änderung separat planen
+und freigeben. Ein neuer Node kann andere Zertifikate/IPs haben. Ein von derselben
+CA erneuertes Serving-Zertifikat mit passendem DNS-SAN benötigt keinen neuen
+Vertrauensanker. Die bestehende Kubelet-Kette läuft am 27.11.2027 ab; ihre
+Erneuerung ist von der automatischen Metrics-Server-Serving-Erneuerung getrennt.
+Für mehrere Nodes müssen sämtliche benötigten CAs und die Auflösbarkeit ihrer
+Hostnamen neu geprüft werden. Keine CA aus einem ungeprüften Netzwerk-Endpunkt
+übernehmen und keine Zertifikatsprüfung zur Fehlerbehebung abschalten.
+
+Auch die Gegenrichtung bleibt gesichert: `tls.type=cert-manager` lässt das
+Chart einen eigenen internen Issuer und ein Certificate für
+`metrics-server.kube-system.svc` erzeugen. Der vorhandene CA-Injector pflegt
+das APIService-`caBundle`. Die Chart-Voreinstellung, die APIService-TLS-Prüfung
+zu überspringen, wird ausdrücklich überschrieben. Siehe die offiziellen
+[Sicherheitshinweise](https://github.com/kubernetes-sigs/metrics-server/blob/v0.9.0/FAQ.md#how-to-run-metric-server-securely)
+und die [Chart-TLS-Vorlage](https://github.com/kubernetes-sigs/metrics-server/blob/metrics-server-helm-chart-3.14.0/charts/metrics-server/templates/certificate.yaml).
+Es ist keine TLS-Ausnahme erforderlich oder konfiguriert.
+
+### Vollständige Pläne und spätere Abnahme
+
+Vor der Erweiterung meldeten die vollständigen Drift-Pläne von `cluster/`,
+`apps/` und `ai/` jeweils Exitcode 0 ohne Änderungen. Die neuen vollständigen
+Pläne vom 01.12.2026 ergeben:
+
+| Root | Neu | Geändert | Gelöscht | Exitcode |
+|---|---:|---:|---:|---:|
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 2 | 0 | 0 | 2 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Geplant sind ausschließlich `helm_release.metrics_server` und
+`kubernetes_config_map_v1.metrics_server_kubelet_ca`. Chart-Lint, lokale
+Manifestprüfung für Kubernetes 1.35.8, `terraform fmt` und `validate` sind
+erfolgreich. Die gerenderten Namen kollidieren nicht mit vorhandenen Objekten.
+Die elf Chart-Objekte sind Bestandteile des einen Helm-Releases und erscheinen
+nicht als elf separate Terraform-Ressourcen.
+Die lokale Lint-/Renderprüfung verwendete Helm CLI 4.3.2. Der bestehende
+Terraform-Helm-Provider 3.3.0 verwendet sein eingebettetes Helm 3.20.2; dessen
+tatsächlicher Installationslauf ist Bestandteil der späteren Freigabe und Abnahme.
+
+Für einen neuen vollständigen Plan die Cloudflare-Variablen wie in den anderen
+`apps/`-Prüfungen in derselben Shell laden, die bestehenden HTTPS-/AI-Eingaben
+beibehalten und die lokale Kubelet-CA-Datei bereitstellen:
+
+```sh
+set +x
+set -a
+source "$HOME/.config/kubernetes-ai-iac/cloudflare.env"
+set +a
+umask 077
+terraform -chdir=apps fmt -check
+terraform -chdir=apps validate
+terraform -chdir=cluster plan -input=false -detailed-exitcode
+terraform -chdir=apps plan -input=false -detailed-exitcode -out=metrics-server.tfplan
+terraform -chdir=ai plan -input=false -detailed-exitcode
+```
+
+Exitcode 2 ist beim `apps/`-Plan die erwartete Änderungsanzeige, kein Fehler.
+Pläne, State, lokale Variablen und Protokolle bleiben vertraulich und außerhalb
+von Git. Vor einer späteren Bereitstellung einen frischen Plan prüfen und
+gesondert freigeben; der aktuelle Auftrag führt keinen Apply aus.
+
+**Erst nach separat genehmigter Bereitstellung ausführen:**
+
+```sh
+kubectl --kubeconfig=cluster/kubeconfig -n kube-system rollout status deployment/metrics-server --timeout=300s
+kubectl --kubeconfig=cluster/kubeconfig -n kube-system wait --for=condition=Ready certificate/metrics-server --timeout=180s
+kubectl --kubeconfig=cluster/kubeconfig wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=180s
+kubectl --kubeconfig=cluster/kubeconfig get apiservice v1beta1.metrics.k8s.io
+kubectl --kubeconfig=cluster/kubeconfig top nodes
+kubectl --kubeconfig=cluster/kubeconfig top pods -A
+kubectl --kubeconfig=cluster/kubeconfig top pods -n ai
+```
+
+Der APIService muss `Available=True` und Node/Anwendungs-Pods numerische
+CPU-/RAM-Werte liefern. Nach dem Start gegebenenfalls mehrere 15-Sekunden-Zyklen
+abwarten; für bereits abgeschlossene Pull-Job-Pods sind keine aktuellen Werte
+zu erwarten. `top pods -A` umfasst die Cluster-Namespaces, `top pods -n ai`
+die laufenden Ollama-/Open-WebUI-Pods. Es werden dabei keine Modelle geladen
+oder Inferenztests gestartet. APIService-CA-Bundle, Zertifikatsbereitschaft,
+Logs ohne Scrape-/TLS-Fehler und unveränderte Bestandsressourcen zusätzlich
+prüfen. Die derzeitige TLS-Vorprüfung ersetzt diese spätere Live-Abnahme nicht.
 
 ## Kubernetes MCP in VS Code
 
