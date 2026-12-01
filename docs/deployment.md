@@ -44,6 +44,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Open WebUI über Cloudflare Access und validiertes HTTPS veröffentlichen, AI-NetworkPolicies aktivieren und externe Browser-Abnahme abschließen
 - [x] Kubernetes Metrics API und `kubectl top` mit vollständiger TLS-Validierung bereitstellen und abnehmen
 - [x] Private Host-GPU-Telemetrie mit eingeschränktem systemd-Dienst und deklarativer Prometheus-ScrapeConfig bereitstellen und abnehmen
+- [ ] Eigenes Grafana AI Infrastructure Dashboard bereitstellen und visuell abnehmen; JSON, Live-Abfragen und ConfigMap-Plan vorbereitet
 - [ ] Kubernetes-Operator in Go zur Modellverwaltung entwickeln
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
@@ -813,7 +814,7 @@ Netzwerkgrenze sind abgenommen. Der separat freigegebene Terraform-Apply hat
 exakt eine ScrapeConfig ergänzt. Prometheus erfasst die GPU automatisch; drei
 aufeinanderfolgende Scrapes und frische NVML-Sammlungen sind bestanden. Keine
 Firewall-/Berechtigungsänderungen, zusätzlichen Dashboards oder GPU-Allokationen;
-PR #18 bleibt Draft und ungemergt.
+PR #18 wurde nach erfolgreicher Abschlussprüfung gemergt (`83fda9b`).
 
 ### Architektur und Abgrenzung
 
@@ -1059,7 +1060,7 @@ Die Konfiguration und die Anleitung liegen unter `host/gpu-monitoring/`.
 Keine Binary, kein State, kein Plan, keine lokalen Eingaben oder Raw-Logs werden
 committet. `labs/kunde-a/` bleibt unangetastet. Die getrennten Freigaben für
 Host-Installation, Aktivierung und Prometheus-Apply wurden erteilt und umgesetzt;
-ein Merge ist noch nicht freigegeben.
+PR #18 wurde anschließend nach erfolgreichen Abschlussprüfungen gemergt.
 
 ### Host-Abnahme am 01.12.2026
 
@@ -1191,7 +1192,143 @@ Die bekannten Refresh-Normalisierungen leerer Provider-Felder (`null` gegenüber
 geplanten Infrastrukturänderungen. Nach dem Apply meldet auch der apps-Refresh
 keine Differenz mehr. Kein weiterer Apply, keine Firewall-/Berechtigungsänderung,
 keine zusätzlichen Dashboards und kein Merge wurden durchgeführt. Damit ist der
-GPU-Monitoring-Meilenstein bereitgestellt und abgenommen; PR #18 bleibt Draft.
+GPU-Monitoring-Meilenstein bereitgestellt und abgenommen. Die abschließende
+Merge-Prüfung bestätigte alle 13 Targets UP und vollständige Pläne ohne geplante
+Änderungen; PR #18 wurde freigegeben und mit `83fda9b` gemergt.
+
+## Grafana AI Infrastructure Dashboard
+
+Stand **01.12.2026**: Das eigene Dashboard ist als JSON versioniert und über
+eine zusätzliche Terraform-ConfigMap vorbereitet. **Kein Apply und kein Merge**
+für diesen Meilenstein; automatische Aufnahme und visuelle Abnahme in Grafana
+werden erst nach gesonderter Bereitstellungsfreigabe geprüft.
+
+### Dateien und vorhandene Provisionierung
+
+| Bestandteil | Konfiguration |
+|---|---|
+| Dashboard | `dashboards/ai-infrastructure.json`, Titel **AI Infrastructure**, stabile UID `ai-infrastructure` |
+| Terraform | `apps/grafana-ai-dashboard.tf`, ausschließlich `kubernetes_config_map_v1.grafana_ai_dashboard` |
+| ConfigMap | `monitoring/grafana-ai-infrastructure-dashboard`, Label `grafana_dashboard=1`, Datenschlüssel `ai-infrastructure.json` |
+| Datenquelle | Bestehendes Prometheus, UID `prometheus`; keine neue Datasource und keine API-Zugangsdaten im Dashboard |
+| Bestehender Sidecar | `grafana-sc-dashboard`, WATCH auf `grafana_dashboard=1`, alle Namespaces, Ausgabe nach `/tmp/dashboards` |
+| Bestehender File-Provider | `sidecarProvider`, Root-Verzeichnis ohne zusätzlichen Ordner, Intervall 30 s, `allowUiUpdates=false` |
+| Ansicht | Classic-JSON-Modell, Schema 39 wie vorhandene Chart-Dashboards; 30 Panels einschließlich vier Abschnittszeilen und Einleitung |
+| Zeit und Aktualisierung | Standard letzte Stunde, Browser-Zeitzone, Refresh 30 s; Zeitbereich über Grafanas Time Picker wählbar |
+
+Die Live-Prüfung fand Grafana **13.3.2**, eine gesunde Datenbank und 24 bestehende
+Dashboards; die neue UID war unbesetzt. Die Sidecar-/Provider-Einstellungen und
+die Datasource wurden gegen laufende Ressourcen und das vorhandene Chart
+`kube-prometheus-stack` 94.1.0 geprüft. Der Sidecar kann die neue ConfigMap mit
+seinen bestehenden Berechtigungen übernehmen. Das Helm-Release, dessen Werte,
+die bestehenden Dashboards und alle Workloads bleiben unverändert. Terraform
+lädt die separate JSON-Datei mit `file()`; eine Precondition schützt die stabile
+UID. Dateiname und UID nicht wechseln, um doppelte Dashboards zu vermeiden.
+
+Die Verwendung des Classic-Modells und stabiler UIDs folgt der
+[Grafana-JSON-Dokumentation](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/view-dashboard-json-model/)
+und der vorhandenen
+[Datei-Provisionierung](https://grafana.com/docs/grafana/latest/administration/provisioning/#dashboards).
+Änderungen werden im Repository gepflegt; die Oberfläche ist nicht die
+maßgebliche Konfigurationsquelle. Dieses Dashboard ergänzt das bestehende
+Monitoring, ohne neue Alert-Regeln oder Komponenten einzurichten.
+
+### Inhalte und Bedeutung der Messwerte
+
+| Abschnitt | Inhalt und Metrikquellen |
+|---|---|
+| Überblick | Host-GPU-Auslastung und VRAM, Node-CPU/-RAM, bereite AI-Container, Anzahl UP / gesamter entdeckter Prometheus-Targets |
+| Host GPU | `nvidia_smi_*` für Auslastung, belegten/gesamten VRAM, GPU-Temperatur, Board-Leistung und SM-/Speichertakt als Zeitreihen |
+| Kubernetes Node | `node_cpu_seconds_total`, `node_memory_MemAvailable_bytes` und `node_memory_MemTotal_bytes` |
+| AI Workloads | cAdvisor-CPU-Rate und Memory Working Set für Container `ollama` und `open-webui` in Namespace `ai`; Modell-Pull-Jobs ausgeschlossen |
+| Requests / Limits | CPU- und RAM-Verbrauch geteilt durch positive `kube_pod_container_resource_requests` bzw. `kube_pod_container_resource_limits`; Join auf Namespace, Pod und Container |
+| Pod-Zustand | Aktive Phase, Container-Readiness und kumulative Neustarts je Pod-Lebensdauer aus kube-state-metrics |
+| Monitoring | `up`, `nvidia_smi_last_collect_success`, Alter des letzten Sammlungserfolgs und `nvidia_smi_nvml_return_code`; Statushistorie aller entdeckten Targets |
+
+GPU-Werte beschreiben ausdrücklich die **physische Host-GPU einschließlich
+Desktop-Anwendungen**, nicht nur Ollama. Node Exporter sieht im kind-Node den
+gemeinsamen Host-Kernel; dessen CPU-/RAM-Sicht ist keine isolierte VM-Messung
+und kein AI-Namespace-Verbrauch. Anwendungsmetriken werden davon getrennt
+angezeigt. Anwendungs-CPU wird in mCPU (1.000 mCPU = ein Kern), Node-CPU und
+Quoten werden in Prozent dargestellt. Speicher wird in IEC-Bytes,
+GPU-Temperatur in °C, Leistung in Watt und Takte aus Hertz automatisch in
+MHz/GHz formatiert. Node-RAM-Nutzung ist `MemTotal - MemAvailable`, der
+Containerwert ist Working Set und nicht Prozess-RSS.
+
+100 % in einem Quotenpanel entspricht dem konfigurierten Request oder Limit.
+Ein Request darf überschritten werden; die Diagramme begrenzen diese Werte
+nicht auf 100 %. Fehlende oder nullwertige Quoten ergeben keine Quote. Die
+CPU-Abfragen verwenden Grafanas `$__rate_interval` statt eines vom gewählten
+Zeitbereich unabhängigen Zählerdifferenz-Tricks.
+
+Ein erfolgreicher HTTP-Scrape allein beweist keine NVML-Sammlung. GPU-
+Messpanels verlangen zusätzlich `up=1`, Sammlungserfolg 1 und ein Erfolgsalter
+unter 60 s. Bei Nichterfüllung entstehen Lücken. Monitoring-Panels zeigen die
+Rohzustände weiterhin, damit der Fehler sichtbar bleibt. `No data` bleibt von
+einem tatsächlichen Messwert 0 unterscheidbar; kein `or vector(0)`, kein
+Verbinden von Datenlücken und keine Aufnahme nicht unterstützter GPU-Felder.
+Die Target-Übersicht beschreibt entdeckte Ziele; aus der Konfiguration entfernte
+Ziele werden nicht künstlich wiederhergestellt.
+
+### Validierung und vollständige Pläne
+
+Der wiederholbare, ausschließlich lesende Check benötigt nur Python 3:
+
+```sh
+# JSON-Struktur, eindeutige Schlüssel/IDs, Panel-Raster und Datasource-Verweise
+python3 dashboards/validate.py
+
+# In einem separaten Terminal nur lokalen Prometheus-Port-Forward starten:
+kubectl --kubeconfig=cluster/kubeconfig -n monitoring port-forward --address=127.0.0.1 svc/monitoring-kube-prometheus-prometheus 19090:9090
+
+# Bestehende Prometheus-API prüfen, ohne Grafana-Import oder Infrastrukturänderung:
+python3 dashboards/validate.py --prometheus-url http://127.0.0.1:19090
+# Den temporären Port-Forward anschließend mit Strg+C beenden.
+```
+
+Ergebnis am 01.12.2026: **28 unterschiedliche Instant-Abfragen und 19 historische
+Abfragen** über je 15 Minuten mit 30-s-Schritten lieferten Daten ohne
+nichtendliche Werte oder API-Abfragewarnungen. `$__rate_interval` wurde für
+diesen Test durch 2 Minuten ersetzt, entsprechend vier 30-s-Scrape-Intervallen.
+Weitere **17 Negativprüfungen** mit nicht vorhandenem AI-Namespace bzw.
+absichtlich unerfülltem GPU-Frischefilter lieferten leere Ergebnisse statt
+erfundener Nullwerte. Alle 31 Panel-Targets sind durch diese Abfragen abgedeckt.
+Die Prüfung ersetzt keine Grafana-Rendering- oder Browser-Abnahme.
+
+Die vollständigen Ausgangspläne waren ohne geplante Änderungen. Ein erster
+apps-Plan scheiterte beim Abruf des unveränderten Charts mit HTTP 618; der
+erneute vollständige Abruf gelang ohne Konfigurationsänderung. Die finalen
+vollständigen Vorschaupläne und `fmt -check` / `validate` ergeben:
+
+| Root | Neu | Geändert | Gelöscht | Plan-Exitcode |
+|---|---:|---:|---:|---:|
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 1 | 0 | 0 | 2 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Die einzige geplante Neuanlage ist die Dashboard-ConfigMap. Bekannte Refresh-
+Normalisierungen leerer Provider-Felder in `cluster/` und `ai/` verursachen
+keine geplanten Änderungen. Bestehende Ressourcen und die 24 Dashboard-
+ConfigMaps bleiben erhalten; alle 13 Prometheus-Targets sind UP.
+
+### Zugriff und Abnahme nach gesondert genehmigter Bereitstellung
+
+1. Frische vollständige Pläne prüfen; nur die einzelne ConfigMap-Neuanlage ohne
+   Bestandsänderungen oder Löschungen separat zum Apply freigeben lassen.
+2. Nach genehmigtem Apply die ConfigMap und die Logs des vorhandenen
+   `grafana-sc-dashboard` auf automatische Übernahme prüfen. Kein manueller
+   Dashboard-Import und kein Grafana-Neustart sind vorgesehen.
+3. Grafana wie unter „Lokales Monitoring“ mit einem an `127.0.0.1` gebundenen
+   Port-Forward öffnen, mit dem bestehenden Konto anmelden und
+   `http://127.0.0.1:3000/d/ai-infrastructure/ai-infrastructure` aufrufen.
+4. Layout, Einheiten, Statusfarben, Zeitbereich und historische Daten visuell
+   abnehmen; alle vorhandenen Dashboards und Targets weiter prüfen. Nicht in
+   den gewählten Zeitraum fallende Messhistorie muss leer bleiben dürfen.
+
+Es gibt keinen neuen öffentlichen Zugang und keine Änderung an GPU Exporter,
+Ollama, Open WebUI oder deren GPU-/Netzwerkkonfiguration. Die bestehende
+24-Stunden-Retention und der temporäre Prometheus-/Grafana-Speicher bleiben
+unverändert; insbesondere existiert keine GPU-Historie vor dem ersten Scrape.
 
 ## Kubernetes MCP in VS Code
 

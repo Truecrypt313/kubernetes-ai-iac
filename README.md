@@ -100,6 +100,12 @@ GPU monitoring is deployed and accepted as of **1 December 2026**, using the ver
 
 The approved apply added exactly one ScrapeConfig, with no updates or deletions. Prometheus loaded it automatically without restarting; the GPU target passed three consecutive scrapes with fresh, successful NVML collections. All 12 existing targets remained UP. The final observed sample reported **29% GPU utilization, 826.56 MiB of 12,288 MiB VRAM, 46°C, 22.942 W and 735/810 MHz SM/memory clocks**. Values describe the whole host GPU and are time-separated from `nvidia-smi`, not an Ollama performance benchmark. Unsupported metrics are omitted. Host sandbox and network boundary checks passed; final full plans for all three roots showed no planned changes. [Host security, measured comparisons and acceptance commands →](docs/deployment.md#gpu-monitoring-privater-host-exporter)
 
+### AI Infrastructure dashboard · prepared
+
+The versioned [AI Infrastructure dashboard](dashboards/ai-infrastructure.json) brings host GPU history, node CPU/RAM, Ollama and Open WebUI resource usage, requests/limits, pod health and collection status into one view. It uses the existing Prometheus datasource and Grafana dashboard sidecar, with a stable UID and a default one-hour time range. Host GPU readings are explicitly separated from application metrics; missing data stays missing, and unhealthy or stale GPU readings appear as gaps.
+
+**Not deployed yet.** The full plan adds one dashboard ConfigMap and leaves the existing Helm release and all 24 dashboards unchanged. All 28 distinct PromQL expressions passed live checks, including 19 historical queries and 17 missing/stale-data checks. Provisioning and visual acceptance remain pending a separately approved apply. [Architecture, validation and local access →](docs/deployment.md#grafana-ai-infrastructure-dashboard)
+
 <details>
 <summary><strong>View delivery evidence: Cloudflare, website and Kubernetes MCP</strong></summary>
 
@@ -141,7 +147,9 @@ SmolLM2 rejects tool-calling requests. Optional RAG embeddings are unavailable i
 │   ├── main.tf                  # Workloads, tunnel, TLS, monitoring and MCP RBAC
 │   ├── metrics-server.tf        # Private Metrics API with validated TLS
 │   ├── gpu-monitoring.tf        # Private host GPU telemetry scrape target
+│   ├── grafana-ai-dashboard.tf  # Prepared ConfigMap for the existing dashboard sidecar
 │   └── .terraform.lock.hcl       # Application provider versions and checksums
+├── dashboards/                 # Versioned AI dashboard JSON and PromQL smoke checks
 ├── ai/
 │   ├── main.tf                  # Ollama, persistent models and optional GPU plugin
 │   ├── open-webui.tf            # Chat UI, protected data PVC and admin bootstrap
@@ -176,6 +184,7 @@ For exact versions, required environment variables, installation ordering, port-
 - [x] Publish Open WebUI through Cloudflare Access and validated HTTPS, enforce AI NetworkPolicies, and complete personal external browser acceptance.
 - [x] Deploy and accept the Kubernetes Metrics API and `kubectl top` with validated TLS.
 - [x] Deploy and accept private host GPU telemetry with a restricted systemd service and declarative Prometheus ScrapeConfig.
+- [ ] Deploy and visually accept the AI Infrastructure Grafana dashboard (JSON, live queries and ConfigMap plan prepared).
 - [ ] Build a Kubernetes operator in Go for model management after GPU integration.
 - [ ] Add GitHub Actions for code validation.
 - [ ] Verify a complete infrastructure teardown and rebuild.
