@@ -94,6 +94,12 @@ The approved apply added exactly two Terraform resources, with no updates or del
 
 The local kubelet CA input must be refreshed after a node rebuild or CA replacement. Metrics Server provides recent resource usage, not historical monitoring or GPU metrics.
 
+### Next milestone: host GPU telemetry
+
+GPU monitoring is prepared on `feature/gpu-monitoring` using the verified upstream release of **nvidia_gpu_exporter v2.0.0** (`utkuozdemir/nvidia_gpu_exporter`) and its native NVML backend. The archive and binary are pinned by SHA-256. A dedicated system user, a restricted systemd service and a socket bound to the private kind bridge avoid privileged Pods and any additional Kubernetes GPU allocation. Prometheus discovers the host through one declarative `ScrapeConfig`; no dashboards are added.
+
+**Not installed or activated.** Artifact checks, systemd unit validation and full Terraform plans are complete; the plan adds one ScrapeConfig with no existing resource changes or deletions. The service sandbox, bridge-bound listener and live GPU metrics still require acceptance after separate deployment approval. [Preparation, installation gates and acceptance commands →](docs/deployment.md#gpu-monitoring-vorbereiteter-host-exporter)
+
 <details>
 <summary><strong>View delivery evidence: Cloudflare, website and Kubernetes MCP</strong></summary>
 
@@ -134,6 +140,7 @@ SmolLM2 rejects tool-calling requests. Optional RAG embeddings are unavailable i
 ├── apps/
 │   ├── main.tf                  # Workloads, tunnel, TLS, monitoring and MCP RBAC
 │   ├── metrics-server.tf        # Private Metrics API with validated TLS
+│   ├── gpu-monitoring.tf        # Proposed scrape target for private host GPU telemetry
 │   └── .terraform.lock.hcl       # Application provider versions and checksums
 ├── ai/
 │   ├── main.tf                  # Ollama, persistent models and optional GPU plugin
@@ -141,6 +148,7 @@ SmolLM2 rejects tool-calling requests. Optional RAG embeddings are unavailable i
 │   ├── prepare-kind-gpu.py      # Preview or explicitly prepare the existing kind node
 │   └── .terraform.lock.hcl       # AI provider versions and checksums
 ├── labs/ollama/                 # Original CPU manifests and a separate CUDA test pod
+├── host/gpu-monitoring/          # Pinned exporter preparation and systemd configuration
 ├── .codex/
 │   ├── config.toml              # Project-local Codex MCP integration
 │   └── kubernetes-mcp.toml      # Read-only tools and Secret access restrictions
@@ -167,6 +175,7 @@ For exact versions, required environment variables, installation ordering, port-
 - [x] Deploy private Open WebUI, verify multiple users and model permissions, and confirm persistence after pod replacement.
 - [x] Publish Open WebUI through Cloudflare Access and validated HTTPS, enforce AI NetworkPolicies, and complete personal external browser acceptance.
 - [x] Deploy and accept the Kubernetes Metrics API and `kubectl top` with validated TLS.
+- [ ] Deploy and accept private host GPU telemetry (systemd and ScrapeConfig prepared; deployment pending).
 - [ ] Build a Kubernetes operator in Go for model management after GPU integration.
 - [ ] Add GitHub Actions for code validation.
 - [ ] Verify a complete infrastructure teardown and rebuild.

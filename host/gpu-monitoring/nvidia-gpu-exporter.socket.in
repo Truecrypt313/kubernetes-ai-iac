@@ -1,0 +1,14 @@
+[Unit]
+Description=NVIDIA GPU metrics on the private kind Docker bridge
+Requires=docker.service
+After=docker.service
+
+[Socket]
+ListenStream=@KIND_GATEWAY@:9835
+BindToDevice=@KIND_INTERFACE@
+FreeBind=no
+Accept=no
+Service=nvidia-gpu-exporter.service
+
+[Install]
+WantedBy=sockets.target

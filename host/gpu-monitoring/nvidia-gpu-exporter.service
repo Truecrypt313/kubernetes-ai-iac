@@ -1,0 +1,64 @@
+[Unit]
+Description=Private host NVIDIA GPU telemetry for kind Prometheus
+Documentation=https://github.com/utkuozdemir/nvidia_gpu_exporter/tree/v2.0.0
+Requires=nvidia-gpu-exporter.socket
+After=nvidia-gpu-exporter.socket
+ConditionPathExists=/dev/nvidia0
+ConditionPathExists=/dev/nvidiactl
+
+[Service]
+Type=simple
+User=nvidia-gpu-exporter
+Group=nvidia-gpu-exporter
+Sockets=nvidia-gpu-exporter.socket
+ExecStart=/usr/local/libexec/nvidia-gpu-exporter/2.0.0/nvidia_gpu_exporter \
+    --web.systemd-socket \
+    --collect.backend=nvml \
+    --query-field-names=uuid,name,driver_version,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,clocks.current.sm,clocks.current.memory \
+    --collect.interval=15s --collect.timeout=5s \
+    --no-collect.compute-apps --no-collect.graphics-apps \
+    --no-collect.pcie-throughput --no-web.enable-pprof \
+    --web.max-requests=4 --shutdown-on-error
+Environment=GOMAXPROCS=2
+Environment=GOMEMLIMIT=96MiB
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+CPUQuota=20%
+MemoryHigh=96M
+MemoryMax=128M
+TasksMax=64
+UMask=0077
+
+# Only these existing character devices are needed for NVML telemetry.
+# Read/write opens are required by the driver; no device creation or UVM.
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=/dev/nvidia0 rw
+DeviceAllow=/dev/nvidiactl rw
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# The TCP listener is inherited from the bridge-bound socket unit.
+# The process has its own network namespace and cannot create IP sockets.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
