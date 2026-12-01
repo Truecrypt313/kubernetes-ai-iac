@@ -28,7 +28,7 @@ A self-hosted AI platform built with Kubernetes, Terraform, Ollama and Open WebU
 | Inference | NVIDIA · CDI · Ollama | Verified GPU inference, three persistent local models and automated model-pull jobs behind a private ClusterIP service. |
 | Chat | Open WebUI | Multiple accounts, admin-managed model access, independent conversations and protected persistent storage. |
 | HTTPS & access | Cloudflare · Traefik · cert-manager | Explicit Access allowlist, DNS and tunnel managed as code, automated Let's Encrypt certificates and validated origin TLS; no router port forwarding. |
-| Observability | Prometheus · Grafana | Prometheus Operator, Node Exporter and kube-state-metrics; private access through local port forwarding. |
+| Observability | Prometheus · Grafana · Metrics Server | Prometheus Operator, Node Exporter and kube-state-metrics; private dashboards and current Node/Pod CPU and RAM through the Metrics API and `kubectl top`. |
 | Operations | Codex · Kubernetes MCP | Read-only inspection of approved `web` and `monitoring` resources from VS Code; reviewed plans before infrastructure changes. |
 
 ## Architecture
@@ -86,11 +86,13 @@ The `kube-prometheus-stack` Helm release provides cluster, node and workload das
 
 Prometheus retains metrics for 24 hours. Prometheus and Grafana use temporary storage, and Alertmanager is disabled. This is a single-node learning environment; persistent monitoring storage and high availability are outside the current implementation. [Local access and operational notes →](docs/deployment.md#lokales-monitoring)
 
-### Next milestone: Kubernetes Metrics API
+### Kubernetes Metrics API
 
-Terraform configuration for the official Metrics Server Helm chart **3.14.0** (Metrics Server **0.9.0**, image pinned by digest) is prepared for review. It adds private CPU and memory readings through `metrics.k8s.io/v1beta1` and `kubectl top`, alongside the existing Prometheus/Grafana stack. Both TLS connections remain validated: Metrics Server trusts the existing kind kubelet CA and uses its resolvable node hostname; the API server trusts a serving certificate maintained by the existing cert-manager.
+The official Metrics Server Helm chart **3.14.0** (Metrics Server **0.9.0**, image pinned by digest) is deployed and accepted as of **1 December 2026**. It provides private CPU and memory readings through `metrics.k8s.io/v1beta1` and `kubectl top`, alongside the existing Prometheus/Grafana stack. Both TLS connections are validated: Metrics Server trusts the existing kind kubelet CA and uses its resolvable node hostname; the API server trusts a serving certificate maintained by the existing cert-manager.
 
-**Not deployed yet.** The full plan contains two new Terraform resources, with no existing resource changes or deletions. The local kubelet CA input must be refreshed after a node rebuild or CA replacement. Metrics Server provides recent resource usage, not historical monitoring or GPU metrics. Deployment approval and live `kubectl top` acceptance are pending. [Configuration, TLS prerequisites and acceptance commands →](docs/deployment.md#kubernetes-metrics-server-vorbereitete-integration)
+The approved apply added exactly two Terraform resources, with no updates or deletions. The Pod is ready, the certificate is `Ready=True`, and the APIService is `Available=True`; all three full Terraform plans subsequently showed no changes. Seven initial CA-injector errors about the not-yet-available certificate/Secret were accepted as a provisionally explained initialization effect; no related errors recurred after certificate readiness through the 09:57 CET recheck. At 09:10:05 CET, the node reported **239m CPU / 3565Mi RAM** and Metrics Server **3m / 19Mi**. [Timeline, application measurements and acceptance commands →](docs/deployment.md#kubernetes-metrics-server)
+
+The local kubelet CA input must be refreshed after a node rebuild or CA replacement. Metrics Server provides recent resource usage, not historical monitoring or GPU metrics.
 
 <details>
 <summary><strong>View delivery evidence: Cloudflare, website and Kubernetes MCP</strong></summary>
@@ -131,7 +133,7 @@ SmolLM2 rejects tool-calling requests. Optional RAG embeddings are unavailable i
 │   └── .terraform.lock.hcl       # Cluster provider versions and checksums
 ├── apps/
 │   ├── main.tf                  # Workloads, tunnel, TLS, monitoring and MCP RBAC
-│   ├── metrics-server.tf        # Proposed private Metrics API with validated TLS
+│   ├── metrics-server.tf        # Private Metrics API with validated TLS
 │   └── .terraform.lock.hcl       # Application provider versions and checksums
 ├── ai/
 │   ├── main.tf                  # Ollama, persistent models and optional GPU plugin
@@ -164,7 +166,7 @@ For exact versions, required environment variables, installation ordering, port-
 - [x] Validate NVIDIA CDI, GPU allocation and Ollama GPU inference.
 - [x] Deploy private Open WebUI, verify multiple users and model permissions, and confirm persistence after pod replacement.
 - [x] Publish Open WebUI through Cloudflare Access and validated HTTPS, enforce AI NetworkPolicies, and complete personal external browser acceptance.
-- [ ] Deploy and accept the Kubernetes Metrics API and `kubectl top` (Terraform configuration prepared; approval pending).
+- [x] Deploy and accept the Kubernetes Metrics API and `kubectl top` with validated TLS.
 - [ ] Build a Kubernetes operator in Go for model management after GPU integration.
 - [ ] Add GitHub Actions for code validation.
 - [ ] Verify a complete infrastructure teardown and rebuild.

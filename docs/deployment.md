@@ -19,7 +19,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 | Cloudflare DNS | DNS-Verwaltung |
 | cert-manager / Let's Encrypt | Automatische TLS-Zertifikate |
 | Prometheus Operator / Grafana | Monitoring |
-| Kubernetes Metrics Server | Vorbereitete private CPU-/RAM-Metrics-API für `kubectl top`; noch nicht bereitgestellt |
+| Kubernetes Metrics Server | Private CPU-/RAM-Metrics-API für `kubectl top`, bereitgestellt und abgenommen |
 | Git / GitHub | Versionierung und CI |
 | Codex / MCP | KI-gestützte Infrastrukturverwaltung |
 | Ollama / NVIDIA CDI | Lokale GPU-beschleunigte Modellinferenz |
@@ -41,7 +41,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Ollama mit persistenten Modellen und NVIDIA-GPU-Inferenz bereitstellen
 - [x] Open WebUI mit mehreren Benutzern und Modellfreigaben bereitstellen und Datenerhalt nach Pod-Neustart prüfen
 - [x] Open WebUI über Cloudflare Access und validiertes HTTPS veröffentlichen, AI-NetworkPolicies aktivieren und externe Browser-Abnahme abschließen
-- [ ] Kubernetes Metrics API und `kubectl top` bereitstellen und abnehmen; Terraform-Integration vorbereitet, Freigabe offen
+- [x] Kubernetes Metrics API und `kubectl top` mit vollständiger TLS-Validierung bereitstellen und abnehmen
 - [ ] Kubernetes-Operator in Go zur Modellverwaltung entwickeln
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
@@ -471,13 +471,18 @@ printf '\n'
 Helm installiert die Monitoring-CRDs beim ersten Apply. Beim Entfernen des
 Releases bleiben die CRDs bis zum vollständigen Cluster-Abbau bestehen.
 
-## Kubernetes Metrics Server: vorbereitete Integration
+<a id="kubernetes-metrics-server-vorbereitete-integration"></a>
 
-Stand **01.12.2026**: Die Integration ist auf `feature/metrics-server` zur Prüfung
-vorbereitet. **Kein Apply und kein Merge.** Im bestehenden Cluster gibt es noch
-keinen Metrics Server und keinen APIService `v1beta1.metrics.k8s.io`.
-Die folgenden Abnahmekommandos beschreiben die spätere Bereitstellung und sind
-kein Nachweis bereits verfügbarer Nutzungsmetriken.
+## Kubernetes Metrics Server
+
+Stand **01.12.2026**: Die Integration auf `feature/metrics-server` ist nach
+geprüftem frischem Plan und ausdrücklicher Freigabe bereitgestellt und technisch
+abgenommen. Metrics Server und `v1beta1.metrics.k8s.io` liefern CPU-/RAM-Werte.
+Der Betreiber hat die sieben initialen CA-Injector-Fehler als vorläufig erklärten
+Initialisierungseffekt akzeptiert und die abschließende Dokumentation freigegeben.
+Der Meilenstein ist abgeschlossen; **PR #17 bleibt Draft und ungemergt**.
+Diese Dokumentationsfortsetzung führt keinen erneuten Apply aus und ändert
+keine Konfiguration.
 
 ### Funktion, Architektur und Versionen
 
@@ -511,7 +516,7 @@ beziehungsweise Registry-Manifest geprüft. Das Image ist zusätzlich fixiert:
 registry.k8s.io/metrics-server/metrics-server:v0.9.0@sha256:d9862115e7c7881280d3d75ca26bda8ffc0fc213315979575bf23ce9826205c0
 ```
 
-| Einstellung | Geplanter Wert |
+| Einstellung | Bereitgestellter Wert |
 |---|---|
 | Release / Namespace | `metrics-server` / bestehendes `kube-system` |
 | Replikas | 1, passend zum einzelnen kind-Node |
@@ -635,11 +640,11 @@ zu überspringen, wird ausdrücklich überschrieben. Siehe die offiziellen
 und die [Chart-TLS-Vorlage](https://github.com/kubernetes-sigs/metrics-server/blob/metrics-server-helm-chart-3.14.0/charts/metrics-server/templates/certificate.yaml).
 Es ist keine TLS-Ausnahme erforderlich oder konfiguriert.
 
-### Vollständige Pläne und spätere Abnahme
+### Vollständige Pläne und Bereitstellung
 
 Vor der Erweiterung meldeten die vollständigen Drift-Pläne von `cluster/`,
-`apps/` und `ai/` jeweils Exitcode 0 ohne Änderungen. Die neuen vollständigen
-Pläne vom 01.12.2026 ergeben:
+`apps/` und `ai/` jeweils Exitcode 0 ohne Änderungen. Die vollständigen
+Vorbereitungspläne vom 01.12.2026 ergaben:
 
 | Root | Neu | Geändert | Gelöscht | Exitcode |
 |---|---:|---:|---:|---:|
@@ -647,7 +652,7 @@ Pläne vom 01.12.2026 ergeben:
 | `apps/` | 2 | 0 | 0 | 2 |
 | `ai/` | 0 | 0 | 0 | 0 |
 
-Geplant sind ausschließlich `helm_release.metrics_server` und
+Geplant waren ausschließlich `helm_release.metrics_server` und
 `kubernetes_config_map_v1.metrics_server_kubelet_ca`. Chart-Lint, lokale
 Manifestprüfung für Kubernetes 1.35.8, `terraform fmt` und `validate` sind
 erfolgreich. Die gerenderten Namen kollidieren nicht mit vorhandenen Objekten.
@@ -655,7 +660,27 @@ Die elf Chart-Objekte sind Bestandteile des einen Helm-Releases und erscheinen
 nicht als elf separate Terraform-Ressourcen.
 Die lokale Lint-/Renderprüfung verwendete Helm CLI 4.3.2. Der bestehende
 Terraform-Helm-Provider 3.3.0 verwendet sein eingebettetes Helm 3.20.2; dessen
-tatsächlicher Installationslauf ist Bestandteil der späteren Freigabe und Abnahme.
+tatsächlicher Installationslauf ist inzwischen ebenfalls erfolgreich.
+
+Für die genehmigte Bereitstellung wurde ein neuer vollständiger `apps/`-Plan
+erstellt, exakt auf diese zwei Neuanlagen ohne Bestandsänderungen/Löschungen
+geprüft und unverändert angewendet. Ergebnis: **2 neu, 0 geändert, 0 gelöscht**.
+Es gab keine TLS-Ausnahme und keine manuelle Nachbesserung der Konfiguration.
+Die anschließenden vollständigen Drift-Pläne ergaben:
+
+| Root nach Apply | Neu | Geändert | Gelöscht | Exitcode |
+|---|---:|---:|---:|---:|
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 0 | 0 | 0 | 0 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Formatierung und Validierung aller drei Roots sind bestanden. Refresh-Einträge
+beschränkten sich auf leere Werte; keine unerwartete Drift. Bestehende
+Deployment-/Service-/PVC-/PV-/Ingress-/NetworkPolicy-/Node-Spezifikationen und
+UIDs sowie sämtliche vorherigen Pod-UIDs und Neustartzähler blieben gleich.
+Nur Metrics Server erhielt einen neuen Pod. Die Ollama-GPU-Zuweisung und die
+bestehenden privaten Services blieben erhalten; Website und Open-WebUI-Access-
+Schutz funktionierten weiterhin. `labs/kunde-a/` blieb unangetastet.
 
 Für einen neuen vollständigen Plan die Cloudflare-Variablen wie in den anderen
 `apps/`-Prüfungen in derselben Shell laden, die bestehenden HTTPS-/AI-Eingaben
@@ -674,12 +699,18 @@ terraform -chdir=apps plan -input=false -detailed-exitcode -out=metrics-server.t
 terraform -chdir=ai plan -input=false -detailed-exitcode
 ```
 
-Exitcode 2 ist beim `apps/`-Plan die erwartete Änderungsanzeige, kein Fehler.
+Exitcode 2 war beim Installationsplan die erwartete Änderungsanzeige, kein
+Fehler. Im aktuell bereitgestellten Zustand wird für alle drei Roots Exitcode 0
+ohne Änderungen erwartet; neue Differenzen vor weiteren Aktionen prüfen.
 Pläne, State, lokale Variablen und Protokolle bleiben vertraulich und außerhalb
-von Git. Vor einer späteren Bereitstellung einen frischen Plan prüfen und
-gesondert freigeben; der aktuelle Auftrag führt keinen Apply aus.
+von Git. Der angewendete Installationsplan ist veraltet und darf nicht erneut
+verwendet werden. Jeder weitere Apply benötigt einen frischen geprüften Plan
+und eine separate Freigabe.
 
-**Erst nach separat genehmigter Bereitstellung ausführen:**
+### Erfolgreiche Live-Abnahme und Messwerte
+
+Die folgenden lesenden Abnahmekommandos wurden am 01.12.2026 erfolgreich
+ausgeführt und können zur Betriebskontrolle wiederholt werden:
 
 ```sh
 kubectl --kubeconfig=cluster/kubeconfig -n kube-system rollout status deployment/metrics-server --timeout=300s
@@ -691,14 +722,85 @@ kubectl --kubeconfig=cluster/kubeconfig top pods -A
 kubectl --kubeconfig=cluster/kubeconfig top pods -n ai
 ```
 
-Der APIService muss `Available=True` und Node/Anwendungs-Pods numerische
-CPU-/RAM-Werte liefern. Nach dem Start gegebenenfalls mehrere 15-Sekunden-Zyklen
-abwarten; für bereits abgeschlossene Pull-Job-Pods sind keine aktuellen Werte
-zu erwarten. `top pods -A` umfasst die Cluster-Namespaces, `top pods -n ai`
-die laufenden Ollama-/Open-WebUI-Pods. Es werden dabei keine Modelle geladen
-oder Inferenztests gestartet. APIService-CA-Bundle, Zertifikatsbereitschaft,
-Logs ohne Scrape-/TLS-Fehler und unveränderte Bestandsressourcen zusätzlich
-prüfen. Die derzeitige TLS-Vorprüfung ersetzt diese spätere Live-Abnahme nicht.
+Der Pod `metrics-server-774976fbbb-6tfmn` war bereit und hatte null Neustarts.
+Certificate `metrics-server` meldete `Ready=True`, APIService
+`v1beta1.metrics.k8s.io` `Available=True`. Aus einem vorhandenen Monitoring-Pod
+wurden beide vollständigen Zertifikatsketten und Zielnamen geprüft:
+
+- Metrics Server über `metrics-server.kube-system.svc:443` mit dem tatsächlich
+  injizierten APIService-CA-Bundle; `/livez` lieferte HTTP 200. Das ausgelieferte
+  Zertifikat stimmte mit dem öffentlichen Serving-Zertifikat von cert-manager
+  überein. `insecureSkipTLSVerify` blieb effektiv `false`.
+- Kubelet über den Node-Hostnamen und Port 10250 mit der tatsächlichen
+  ConfigMap-CA; die absichtlich anonyme Anfrage lieferte erwartungsgemäß HTTP 401.
+  Die laufenden Metrics-Server-Argumente und der schreibgeschützte CA-Mount
+  bestätigten die aktive Validierung. Die erfolgreichen Metrics-API-Abfragen
+  belegten anschließend auch den authentifizierten Scrape-Betrieb.
+
+Das Serving-Zertifikat ist bis **01.03.2027, 09:08:37 CET** gültig; cert-manager
+plant die Erneuerung für **14.02.2027, 09:08:37 CET**. Diese Werte beschreiben
+das erste ausgestellte Zertifikat und ändern sich bei einer Erneuerung.
+
+**Tatsächliche Momentaufnahme vom 01.12.2026, 09:10:05 CET** aus `kubectl top`:
+
+| Ressource | CPU | RAM |
+|---|---:|---:|
+| Node `kubernetes-ai-iac-control-plane` | 239m (1 %) | 3565Mi (11 %) |
+| `ai/ollama` | 1m | 296Mi |
+| `ai/open-webui` | 5m | 725Mi |
+| `kube-system/metrics-server` | 3m | 19Mi |
+| `monitoring/monitoring-grafana` | 36m | 440Mi |
+| `monitoring/prometheus-monitoring-kube-prometheus-prometheus-0` | 13m | 312Mi |
+
+`top nodes`, `top pods -A` und `top pods -n ai` lieferten numerische Werte;
+die Cluster-Abfrage enthielt 28 laufende Pods. Die vollständige unveränderte
+Ausgabe liegt lokal in `metrics-live-acceptance.tfplan.txt`, Git-ignoriert und
+mit Modus `0600`; die Tabelle zeigt einen Auszug. `1000m` entspricht einem
+CPU-Kern, `Mi` einem MiB; RAM ist der gemeldete Working Set. Es sind aktuelle
+Nutzungswerte, keine Requests/Limits oder Last-/Inferenzbenchmarks. Für die
+Abnahme wurden keine Modelle geladen oder Inferenzanfragen gestartet.
+Bereits abgeschlossene Pull-Job-Pods liefern erwartungsgemäß keine aktuellen
+Nutzungsmetriken.
+
+### Sieben initiale CA-Injector-Fehler und Nachkontrolle
+
+Während der initialen Zertifikatsbereitstellung protokollierte der vorhandene
+CA-Injector sieben Fehler der Stufe `E`. Die Zeitangaben unten sind CET;
+Millisekunden wurden aus den präziseren Log-Zeitstempeln gekürzt:
+
+| Zeitpunkt am 01.12.2026 | Beobachtung |
+|---|---|
+| 09:08:36.922 | `unable to fetch associated certificate`: Certificate `kube-system/metrics-server` nicht gefunden |
+| 09:08:36.931 | Derselbe Certificate-Befund |
+| 09:08:36.938 | `unable to fetch associated secret`: Secret `kube-system/metrics-server` nicht gefunden |
+| 09:08:36.943 | Derselbe Secret-Befund |
+| 09:08:36.948 | Derselbe Secret-Befund |
+| 09:08:36.956 | Derselbe Secret-Befund |
+| 09:08:36.992 | Derselbe Secret-Befund |
+| 09:08:37 | Certificate `Ready=True`, laut `lastTransitionTime` |
+| 09:09:07 | APIService `Available=True`, Grund `Passed`, Meldung `all checks passed` |
+| 09:57:00 | Erneute Live-/Logkontrolle: weiterhin bereit; keine zugehörigen Fehler seit Zertifikatsbereitschaft |
+
+Die sieben Fehler lagen in einem Fenster von rund 70 Millisekunden. Ihr
+Inhalt und der anschließende Verlauf passen zur asynchronen Initialbereitstellung
+beziehungsweise Sichtbarkeit von Certificate und Secret. Der Betreiber hat
+dies als **vorläufig erklärten Initialisierungseffekt** akzeptiert; damit wird
+keine darüber hinausgehende Ursachenanalyse behauptet.
+
+cert-manager protokollierte außerdem vier `I`-Meldungen zum automatischen
+Wiedereinreihen wegen optimistischer Sperrkonflikte, keine Fehler der Stufe `E`.
+Der CA-Injector holte die Bereitstellung ohne Eingriff nach. Seit `Ready=True`
+um 09:08:37 CET bis zur Nachkontrolle um 09:57 CET wurden keine weiteren
+zugehörigen Fehler gefunden. Die Metrics-Server-Logs enthielten keine Scrape-,
+TLS- oder sonstigen Fehler. Pod-Bereitschaft, null Neustarts, Zertifikat und
+APIService wurden bei der Nachkontrolle erneut bestätigt.
+
+Die Erstprüfung stoppte wegen der vorgegebenen Fehlergrenze vor den
+Dokumentationsänderungen. Nach Annahme des Anlaufbefunds wurde ausschließlich
+die Dokumentation fortgesetzt: keine Fehlerbehebung, Konfigurationsänderung,
+TLS-Abschaltung und kein erneuter Apply. Der Meilenstein „Monitoring &
+Observability: Kubernetes Metrics Server“ ist abgeschlossen; ein Merge von
+PR #17 ist weiterhin nicht freigegeben.
 
 ## Kubernetes MCP in VS Code
 
@@ -1365,7 +1467,8 @@ dafür heruntergeladen und keine weiteren Komponenten installiert.
 
 Seit der separat genehmigten Veröffentlichungsphase gibt es einen proxied
 Open-WebUI-DNS-Eintrag und eine Access-geschützte Tunnel-Route. Es gibt keinen
-NodePort und keinen Metrics Server. Der Service und Traefik bleiben ClusterIP;
+NodePort. Metrics Server ist inzwischen ausschließlich clusterintern
+bereitgestellt. Der Service und Traefik bleiben ClusterIP;
 nur der Tunnel stellt den HTTPS-Ingress extern bereit. Port-Forwards werden
 nur an Loopback gebunden. Seit Aktivierung des HTTPS-Profils tragen die
 Anmeldecookies `Secure`.
