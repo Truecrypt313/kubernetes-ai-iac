@@ -28,7 +28,7 @@ A self-hosted AI platform built with Kubernetes, Terraform, Ollama and Open WebU
 | Inference | NVIDIA · CDI · Ollama | Verified GPU inference, three persistent local models and automated model-pull jobs behind a private ClusterIP service. |
 | Chat | Open WebUI | Multiple accounts, admin-managed model access, independent conversations and protected persistent storage. |
 | HTTPS & access | Cloudflare · Traefik · cert-manager | Explicit Access allowlist, DNS and tunnel managed as code, automated Let's Encrypt certificates and validated origin TLS; no router port forwarding. |
-| Observability | Prometheus · Grafana · Metrics Server | Prometheus Operator, Node Exporter and kube-state-metrics; private dashboards and current Node/Pod CPU and RAM through the Metrics API and `kubectl top`. |
+| Observability | Prometheus · Grafana · Metrics Server | Prometheus Operator, Node Exporter and kube-state-metrics; private dashboards, Node/Pod CPU and RAM through the Metrics API and `kubectl top`, and private NVIDIA host telemetry through NVML. |
 | Operations | Codex · Kubernetes MCP | Read-only inspection of approved `web` and `monitoring` resources from VS Code; reviewed plans before infrastructure changes. |
 
 ## Architecture
@@ -94,6 +94,12 @@ The approved apply added exactly two Terraform resources, with no updates or del
 
 The local kubelet CA input must be refreshed after a node rebuild or CA replacement. Metrics Server provides recent resource usage, not historical monitoring or GPU metrics.
 
+### Private host GPU telemetry
+
+GPU monitoring is deployed and accepted as of **1 December 2026**, using the verified upstream release of **nvidia_gpu_exporter v2.0.0** (`utkuozdemir/nvidia_gpu_exporter`) and its native NVML backend. The archive and binary are pinned by SHA-256. A dedicated system user, a restricted systemd service and a socket bound to the private kind bridge avoid privileged Pods and any additional Kubernetes GPU allocation. Prometheus discovers the host through one declarative `ScrapeConfig`; no dashboards are added.
+
+The approved apply added exactly one ScrapeConfig, with no updates or deletions. Prometheus loaded it automatically without restarting; the GPU target passed three consecutive scrapes with fresh, successful NVML collections. All 12 existing targets remained UP. The final observed sample reported **29% GPU utilization, 826.56 MiB of 12,288 MiB VRAM, 46°C, 22.942 W and 735/810 MHz SM/memory clocks**. Values describe the whole host GPU and are time-separated from `nvidia-smi`, not an Ollama performance benchmark. Unsupported metrics are omitted. Host sandbox and network boundary checks passed; final full plans for all three roots showed no planned changes. [Host security, measured comparisons and acceptance commands →](docs/deployment.md#gpu-monitoring-privater-host-exporter)
+
 <details>
 <summary><strong>View delivery evidence: Cloudflare, website and Kubernetes MCP</strong></summary>
 
@@ -134,6 +140,7 @@ SmolLM2 rejects tool-calling requests. Optional RAG embeddings are unavailable i
 ├── apps/
 │   ├── main.tf                  # Workloads, tunnel, TLS, monitoring and MCP RBAC
 │   ├── metrics-server.tf        # Private Metrics API with validated TLS
+│   ├── gpu-monitoring.tf        # Private host GPU telemetry scrape target
 │   └── .terraform.lock.hcl       # Application provider versions and checksums
 ├── ai/
 │   ├── main.tf                  # Ollama, persistent models and optional GPU plugin
@@ -141,6 +148,7 @@ SmolLM2 rejects tool-calling requests. Optional RAG embeddings are unavailable i
 │   ├── prepare-kind-gpu.py      # Preview or explicitly prepare the existing kind node
 │   └── .terraform.lock.hcl       # AI provider versions and checksums
 ├── labs/ollama/                 # Original CPU manifests and a separate CUDA test pod
+├── host/gpu-monitoring/          # Pinned exporter preparation and systemd configuration
 ├── .codex/
 │   ├── config.toml              # Project-local Codex MCP integration
 │   └── kubernetes-mcp.toml      # Read-only tools and Secret access restrictions
@@ -167,6 +175,7 @@ For exact versions, required environment variables, installation ordering, port-
 - [x] Deploy private Open WebUI, verify multiple users and model permissions, and confirm persistence after pod replacement.
 - [x] Publish Open WebUI through Cloudflare Access and validated HTTPS, enforce AI NetworkPolicies, and complete personal external browser acceptance.
 - [x] Deploy and accept the Kubernetes Metrics API and `kubectl top` with validated TLS.
+- [x] Deploy and accept private host GPU telemetry with a restricted systemd service and declarative Prometheus ScrapeConfig.
 - [ ] Build a Kubernetes operator in Go for model management after GPU integration.
 - [ ] Add GitHub Actions for code validation.
 - [ ] Verify a complete infrastructure teardown and rebuild.

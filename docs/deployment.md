@@ -20,6 +20,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 | cert-manager / Let's Encrypt | Automatische TLS-Zertifikate |
 | Prometheus Operator / Grafana | Monitoring |
 | Kubernetes Metrics Server | Private CPU-/RAM-Metrics-API für `kubectl top`, bereitgestellt und abgenommen |
+| NVIDIA GPU Exporter / systemd | Private Host-GPU-Telemetrie über NVML und Prometheus-ScrapeConfig; bereitgestellt und abgenommen |
 | Git / GitHub | Versionierung und CI |
 | Codex / MCP | KI-gestützte Infrastrukturverwaltung |
 | Ollama / NVIDIA CDI | Lokale GPU-beschleunigte Modellinferenz |
@@ -42,6 +43,7 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Open WebUI mit mehreren Benutzern und Modellfreigaben bereitstellen und Datenerhalt nach Pod-Neustart prüfen
 - [x] Open WebUI über Cloudflare Access und validiertes HTTPS veröffentlichen, AI-NetworkPolicies aktivieren und externe Browser-Abnahme abschließen
 - [x] Kubernetes Metrics API und `kubectl top` mit vollständiger TLS-Validierung bereitstellen und abnehmen
+- [x] Private Host-GPU-Telemetrie mit eingeschränktem systemd-Dienst und deklarativer Prometheus-ScrapeConfig bereitstellen und abnehmen
 - [ ] Kubernetes-Operator in Go zur Modellverwaltung entwickeln
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
@@ -801,6 +803,395 @@ die Dokumentation fortgesetzt: keine Fehlerbehebung, Konfigurationsänderung,
 TLS-Abschaltung und kein erneuter Apply. Der Meilenstein „Monitoring &
 Observability: Kubernetes Metrics Server“ ist abgeschlossen; ein Merge von
 PR #17 ist weiterhin nicht freigegeben.
+
+<a id="gpu-monitoring-vorbereiteter-host-exporter"></a>
+
+## GPU Monitoring: privater Host-Exporter
+
+Stand **01.12.2026**: Host-Installation, eingeschränkter Dienst und private
+Netzwerkgrenze sind abgenommen. Der separat freigegebene Terraform-Apply hat
+exakt eine ScrapeConfig ergänzt. Prometheus erfasst die GPU automatisch; drei
+aufeinanderfolgende Scrapes und frische NVML-Sammlungen sind bestanden. Keine
+Firewall-/Berechtigungsänderungen, zusätzlichen Dashboards oder GPU-Allokationen;
+PR #18 bleibt Draft und ungemergt.
+
+### Architektur und Abgrenzung
+
+Der bestehende einzelne kind-Node verwendet CDI-CRI; Ollama hält dessen einzige
+`nvidia.com/gpu`-Zuweisung. Ein zusätzlicher Pod ohne Zuweisung erhält darüber
+keine GPU-Gerätefreigabe. Die zunächst betrachtete privilegierte Pod-Variante
+wurde vom Betreiber verworfen. Ein GPU Operator, Runtime-/Treiber-/CDI-Wechsel,
+Sharing-Konfiguration oder Eingriff in Ollama ist nicht Bestandteil dieses PRs.
+
+Stattdessen läuft der Dienst auf dem Linux-Mint-Host und liest die
+vorhandene Treiberbibliothek `libnvidia-ml.so.1`. Es wird keine GPU-Ressource in
+Kubernetes angefordert, freigegeben oder neu zugewiesen. Die Werte beschreiben
+die physische Host-GPU einschließlich anderer Host-Anwendungen, keine
+ausschließlich Ollama zugeordneten Messungen. Per-Prozess-Erfassung ist aus.
+
+```text
+Prometheus-Pod -> privates kind-Docker-Netz -> Host-Gateway:9835
+                                             |
+                              bridge-gebundener systemd-Socket
+                                             |
+                          unprivilegierter Host-Exporter -> NVML
+```
+
+`apps/gpu-monitoring.tf` ergänzt nur einen `ScrapeConfig` im bestehenden
+Namespace `monitoring`. Der vorhandene Prometheus selektiert diese CRD bereits
+mit `release=monitoring`; sein Helm-Release bleibt unverändert. Es werden keine
+Pods, Services, Endpoints, RBAC-Regeln, NetworkPolicies, Ingresses oder Grafana-
+Dashboards ergänzt. Siehe [ScrapeConfig für externe Ziele](https://prometheus-operator.dev/docs/developer/scrapeconfig/).
+
+### Verifiziertes Release und lokale Voraussetzungen
+
+Verwendet wird das Open-Source-Projekt
+[`utkuozdemir/nvidia_gpu_exporter` v2.0.0](https://github.com/utkuozdemir/nvidia_gpu_exporter/releases/tag/v2.0.0),
+nicht ein NVIDIA-DCGM-Container. Das offizielle Linux-x86_64-Release-Artefakt
+dieses Projekts stammt direkt aus dessen GitHub-Release. Für einen Host-Prozess
+wird kein Container-Image benötigt; stattdessen sind Archiv und Binary fixiert:
+
+```text
+Archiv: nvidia_gpu_exporter_2.0.0_linux_x86_64.tar.gz
+SHA256: 8305b3d92261b730f9c2980be114c957e374a526b8e217baf229bcc42ae26249
+Binary: 6dd173626fe92ba5197a0aa0f9f69d1a2df21c207f3cf3530eb11bbaf96bb894
+checksums.txt: e3f40bbba98310b643975c5ba709b0e991ab074d940fa4c5fd1452f0f55eb93f
+```
+
+Das Archiv stimmt mit `checksums.txt` und dem SHA-256-Asset-Digest der offiziellen
+GitHub-Release-API überein. Das extrahierte Binary meldet Version 2.0.0 und
+Revision `e1f17c9567c2ee570e72e125fdd10dbcaf31b93e`. Der lokale Host ist Linux
+Mint 22.3 x86_64 mit glibc 2.39, systemd 255 und NVIDIA-Treiber 580.178.04;
+das native Artefakt benötigt mindestens glibc 2.34.
+
+Eine Sigstore-/Build-Provenance-Verifikation wird nicht behauptet: Die
+vorhandene GitHub CLI 2.45 kennt `gh attestation` noch nicht, und es wurde kein
+weiteres Prüfwerkzeug installiert. Die festgeschriebenen SHA-256-Prüfungen sind
+erfolgreich. Die zusätzlichen Signatur-/Provenance-Verfahren beschreibt die
+[Upstream-Installationsanleitung](https://github.com/utkuozdemir/nvidia_gpu_exporter/blob/v2.0.0/docs/INSTALL.md#verifying-what-you-downloaded).
+
+### Dienstkonto, Geräte und Netzwerkgrenze
+
+| Einstellung | Bereitgestellte Konfiguration |
+|---|---|
+| Benutzer / Gruppe | Eigener Systembenutzer und private Gruppe `nvidia-gpu-exporter`, ohne Home oder Login-Shell |
+| GPU-Zugriff | `DevicePolicy=closed`, nur `/dev/nvidia0` und `/dev/nvidiactl` mit `rw`, kein `m` und kein UVM |
+| Aktuelle Dateirechte | Beide Geräte sind auf diesem Host `root:root`, Modus `0666`; keine Zusatzgruppe nötig |
+| Privilegien | Keine Capabilities, `NoNewPrivileges=yes`, kein sudo, keine Docker-/Video-Gruppenmitgliedschaft |
+| Prozessschutz | Schreibgeschütztes Dateisystem, geschütztes Home/Kernel/cgroups, privates `/tmp`, versteckte fremde Prozesse, Syscall-Filter |
+| Ressourcen | CPUQuota 20 % eines Kerns, MemoryHigh 96 MiB, MemoryMax 128 MiB, TasksMax 64, GOMAXPROCS 2 |
+| Sammlung | Native NVML, Hintergrundintervall 15 s, Timeout 5 s; keine Compute-/Graphics-Prozessmetriken, kein PCIe-Throughput-Profiling oder pprof |
+| Listener | Nur IPv4-Gateway der vorhandenen kind-Bridge, aktuell `172.20.0.1:9835` |
+| Interface | `BindToDevice` auf der aus Docker ermittelten kind-Bridge, kein Wildcard-/LAN-/IPv6-Listener |
+| Dienstnetz | Eigener Netzwerk-Namespace, nur AF_UNIX-Neuanlage; TCP-Socket wird von systemd geerbt |
+| Prometheus | HTTP `/metrics`, alle 30 s, Scrape-Timeout 10 s, auf benötigte Telemetrie-/Statusserien begrenzt |
+
+Die NVML-Bibliothek benötigt Read/Write-Öffnungen für Treiber-ioctls. `rw` ist
+deshalb erforderlich und keine Behauptung einer rein lesenden Geräte-Sandbox.
+Der Dienst ist unprivilegiert und konfiguriert nur Telemetrie; Linux bietet hier
+keine eigene, ausschließlich auf NVML-Abfragen begrenzte Device-Datei. Geräte-
+Modi, Eigentümer, udev-Regeln und Treiber werden nicht verändert. Bei anderen
+Dateirechten stoppt die Vorbereitung; dann bestehende Gruppenrechte gesondert
+prüfen, keine pauschalen Rechte vergeben. Die tatsächliche Ausführung unter
+diesem Dienstkonto und die live gemeldeten Sandbox-Einstellungen wurden
+abgenommen; die Prüfgrenzen stehen im Abnahmeabschnitt unten.
+
+Die Socket-Unit bindet sowohl die konkrete Gateway-IP als auch das Bridge-
+Interface. `BindToDevice` nutzt `SO_BINDTODEVICE` und verknüpft die Unit mit dem
+Netzwerkgerät; bei dessen Wegfall wird der Socket gestoppt. Es gibt keinen
+Fallback auf `0.0.0.0`, die LAN-Adresse oder IPv6. Socket-Aktivierung erlaubt dem
+Dienst, den TCP-Listener trotz eigenem Netzwerk-Namespace und verbotener
+IP-Socket-Neuanlage zu bedienen. Siehe [systemd.socket](https://www.freedesktop.org/software/systemd/man/255/systemd.socket.html#BindToDevice=)
+und [RestrictAddressFamilies](https://www.freedesktop.org/software/systemd/man/255/systemd.exec.html#RestrictAddressFamilies=).
+
+Es werden keine globalen Firewall- oder Routing-Regeln angelegt. Der Schutz
+basiert auf dem gebundenen Interface und Listener, nicht auf einer neu
+konfigurierten Host-Firewall oder BPF-IP-Filterregel. Andere Teilnehmer im
+gleichen vertrauenswürdigen kind-Netz können ebenfalls scrapen; es gibt dort
+kein zusätzliches HTTP-Login/TLS. Linux Mint meldet für systemd
+`-BPF_FRAMEWORK`; die Konfiguration verlässt sich deshalb nicht auf
+`IPAddressAllow`/`IPAddressDeny`. Das vorhandene Docker-Netz bleibt unverändert,
+einschließlich seiner ausgehenden Internetverbindungen.
+
+### Reproduzierbare Vorbereitung ohne Installation
+
+Vom Repository-Root aus als normaler Benutzer ausführen, **ohne sudo**:
+
+```sh
+gpu_exporter_stage="$HOME/.cache/kubernetes-ai-iac/gpu-monitoring/2.0.0"
+python3 host/gpu-monitoring/prepare.py \
+  --output-dir "$gpu_exporter_stage" --write-terraform-input
+```
+
+Das Skript prüft Architektur/glibc, vorhandene Geräte, Docker-Netz und Gateway,
+lädt das fixierte Archiv und die fixierte Prüfsummenliste, prüft zusätzlich den
+Binary-Hash und extrahiert ausschließlich Binary und Lizenz. Im benutzereigenen
+Staging-Verzeichnis mit Modus `0700` entstehen die geprüften Dateien, kopierte
+Dienst-/sysusers-Konfiguration, die gerenderte Socket-Unit und `verified.json`.
+Es führt nur den Versionsaufruf des Exporters aus, keinen Listener oder Collector.
+Ein manipuliertes Cache-Artefakt führt zum Abbruch, nicht zu stiller Übernahme.
+
+`--write-terraform-input` schreibt ausschließlich die öffentliche Gateway-IP
+nach `apps/gpu-monitoring.auto.tfvars.json`, Git-ignoriert und mit Modus `0600`.
+Bestehende andere Schlüssel der Datei bleiben erhalten. Nach einem Neuaufbau
+des kind-Netzes müssen Interface, Socket und Terraform-Ziel gemeinsam neu
+ermittelt, geprüft und separat freigegeben werden. Eine veraltete Bridge darf
+nicht durch einen Wildcard-Listener ersetzt werden.
+
+### Reproduzierbare Installation und Aktivierung
+
+Die folgenden Befehle dokumentieren die inzwischen separat genehmigte und vom
+Betreiber durchgeführte lokale Installation. Bei einer erneuten Installation
+vorher Freigabe und Voraussetzungen prüfen; die laufende Installation für eine
+Abnahme nicht erneut überschreiben. Staging mit dem geprüften Repository-Stand
+erzeugen und vor dem Installieren den Hash prüfen:
+
+```sh
+gpu_exporter_stage="$HOME/.cache/kubernetes-ai-iac/gpu-monitoring/2.0.0"
+printf '%s  %s\n' \
+  '6dd173626fe92ba5197a0aa0f9f69d1a2df21c207f3cf3530eb11bbaf96bb894' \
+  "$gpu_exporter_stage/nvidia_gpu_exporter" | sha256sum --check
+
+sudo systemd-sysusers "$(pwd)/host/gpu-monitoring/nvidia-gpu-exporter.sysusers.conf"
+sudo install -d -o root -g root -m 0755 /usr/local/libexec/nvidia-gpu-exporter/2.0.0
+sudo install -o root -g root -m 0755 "$gpu_exporter_stage/nvidia_gpu_exporter" /usr/local/libexec/nvidia-gpu-exporter/2.0.0/nvidia_gpu_exporter
+sudo install -o root -g root -m 0644 "$gpu_exporter_stage/LICENSE" /usr/local/libexec/nvidia-gpu-exporter/2.0.0/LICENSE
+sudo install -o root -g root -m 0644 "$gpu_exporter_stage/nvidia-gpu-exporter.service" /etc/systemd/system/nvidia-gpu-exporter.service
+sudo install -o root -g root -m 0644 "$gpu_exporter_stage/nvidia-gpu-exporter.socket" /etc/systemd/system/nvidia-gpu-exporter.socket
+sudo systemctl daemon-reload
+```
+
+Nach gesonderter Aktivierungsfreigabe, wie bei dieser Installation erfolgt:
+
+```sh
+sudo systemctl enable --now nvidia-gpu-exporter.socket
+```
+
+Nur den Socket aktivieren; der erste Zugriff startet den zugehörigen Dienst.
+Zunächst Gerätelesbarkeit, Dienstkonto, private Listener-Bindung und Ausgabe aus
+dem kind-Netz abnehmen. Erst danach einen frischen vollständigen Terraform-Plan
+für die Prometheus-Anbindung freigeben. Ein Apply vor laufendem Exporter würde
+einen nicht erreichbaren Scrape-Target erzeugen. Das Betriebssystempaket wird
+bewusst nicht verwendet, weil es laut Upstream den Dienst automatisch startet.
+
+### Metriken und wiederholbare Abnahme
+
+Der vorhandene Treiber liefert laut read-only-`nvidia-smi` die benötigten
+Auslastungs-, VRAM-, GPU-Temperatur-, Leistungs- und Taktwerte. Speichertemperatur,
+ECC und MIG lieferten `N/A`; dafür werden keine Nullwerte erfunden. Die
+[v2.0.0-Metriknamen und Einheiten](https://github.com/utkuozdemir/nvidia_gpu_exporter/blob/v2.0.0/docs/METRICS.md)
+wurden für die ScrapeConfig geprüft:
+
+| Messung | Serie / Prüfung |
+|---|---|
+| Auslastung | `nvidia_smi_utilization_gpu_ratio`, endlich und zwischen 0 und 1 |
+| VRAM | `nvidia_smi_memory_used_bytes` und `nvidia_smi_memory_total_bytes`, 0 ≤ benutzt ≤ gesamt |
+| GPU-Temperatur | `nvidia_smi_temperature_gpu`, Grad Celsius, gegen aktuelle Treiberabfrage plausibilisieren |
+| Leistungsaufnahme | `nvidia_smi_power_draw_watts`, Watt, endlich und nicht negativ |
+| Taktrate | `nvidia_smi_clocks_current_sm_clock_hz` und `nvidia_smi_clocks_current_memory_clock_hz`, Hertz; Vergleich mit `nvidia-smi` nach Division durch 10⁶ |
+| Kollektor | `nvidia_smi_last_collect_success=1`, `nvidia_smi_nvml_return_code=0`, frischer `nvidia_smi_last_collect_success_timestamp_seconds` |
+
+Nichtnumerische/nichtendliche Abfragewerte werden im geprüften Upstream-Code
+nicht als reguläre numerische Samples ausgegeben. Die zusätzliche Allowlist
+nimmt keine ECC-/MIG-/Speichertemperatur-Serien auf. Trotzdem muss die Live-
+Abnahme jede benötigte Serie auf Vorhandensein, Endlichkeit und Plausibilität
+prüfen: `up=1` oder ein erfolgreicher Kollektor allein beweist nicht sämtliche
+Feldunterstützung. Keine Ersetzung fehlender Werte durch `0` oder
+`or vector(0)`, kein Demo-Backend und keine Annahme aus bloßen Feldnamen.
+Die tatsächlich gelieferten Werte unter dem Dienstkonto und nach Prometheus-
+Übernahme sind im folgenden Abnahmeprotokoll dokumentiert.
+
+Zur wiederholbaren Prüfung nach Aktivierung, mit der IP aus der lokalen Variablendatei:
+
+```sh
+gpu_exporter_gateway="$(python3 -c 'import json; print(json.load(open("apps/gpu-monitoring.auto.tfvars.json"))["gpu_exporter_host_address"])')"
+docker exec kubernetes-ai-iac-control-plane curl --fail --max-time 10 "http://$gpu_exporter_gateway:9835/metrics"
+systemctl status nvidia-gpu-exporter.socket nvidia-gpu-exporter.service
+systemctl show nvidia-gpu-exporter.service -p User -p Group -p DevicePolicy -p DeviceAllow -p CapabilityBoundingSet -p NoNewPrivileges
+ss -ltn 'sport = :9835'
+```
+
+Listener ausschließlich an der Gateway-IP und mit `SO_BINDTODEVICE` zur
+kind-Bridge prüfen; Zugriffe über LAN/andere Interfaces müssen scheitern, auch
+bei einem Test gegen die Gateway-IP von dort. Tatsächliche Erreichbarkeit aus
+dem Prometheus-Pod, Sandbox-Verträglichkeit, Gerätefreigaben und Logs sind
+Live-Abnahmekriterien; die bestandenen Prüfungen sind unten dokumentiert. Ohne Inferenzlast oder
+GPU-Freigabe durch Ollama die Grundwerte mit einer aktuellen Treiberabfrage
+vergleichen. NVML-Messzugriffe können den GPU-Idle-Energiezustand beeinflussen;
+ein Performance-/Leistungsaufnahme-Nachweis wird nicht behauptet.
+
+Nach dem separat genehmigten ScrapeConfig-Apply in Prometheus prüfen:
+
+```promql
+up{job="nvidia-gpu-host"} == 1
+nvidia_smi_last_collect_success{job="nvidia-gpu-host"} == 1
+nvidia_smi_nvml_return_code{job="nvidia-gpu-host"} == 0
+time() - nvidia_smi_last_collect_success_timestamp_seconds{job="nvidia-gpu-host"} < 60
+```
+
+Danach die Serien aus der Tabelle prüfen. Bestehende Targets, Ollama-/Open-
+WebUI-Pods, deren PVCs und die einzige GPU-Zuweisung müssen erhalten bleiben.
+Für ein späteres Stoppen zuerst ScrapeConfig nach geprüftem Plan entfernen,
+dann Socket und Dienst stoppen; keine Treiber-, CDI- oder GPU-Zuweisung ändern.
+
+### Geprüfte Pläne und Umfang
+
+Die Ausgangspläne aller drei Roots waren driftfrei. `fmt` und `validate` sind
+erfolgreich; die frischen vollständigen Pläne unmittelbar vor dem freigegebenen
+Apply enthielten ausschließlich:
+
+| Root | Neu | Geändert | Gelöscht | Exitcode |
+|---|---:|---:|---:|---:|
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 1 | 0 | 0 | 2 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Die eine Neuanlage ist `kubernetes_manifest.gpu_host_scrape`. Die Service- und
+Socket-Konfiguration wird nicht durch Terraform auf dem Host installiert.
+systemd-Parserprüfung, sysusers-`--dry-run`, Offline-Sicherheitsanalyse
+(Expositionswert 1,1) und Ablehnung eines manipulierten Artefakt-Caches sind
+bestanden. Für die Parserprüfung wurde ausschließlich in einer temporären Kopie
+`ExecStart` auf das gestagte Binary gesetzt; der produktive Pfad im Repository
+blieb unverändert. Kein Helm-Chart ist Bestandteil dieses Host-Ansatzes;
+Helm-Lint ist daher nicht anwendbar.
+
+Die Konfiguration und die Anleitung liegen unter `host/gpu-monitoring/`.
+Keine Binary, kein State, kein Plan, keine lokalen Eingaben oder Raw-Logs werden
+committet. `labs/kunde-a/` bleibt unangetastet. Die getrennten Freigaben für
+Host-Installation, Aktivierung und Prometheus-Apply wurden erteilt und umgesetzt;
+ein Merge ist noch nicht freigegeben.
+
+### Host-Abnahme am 01.12.2026
+
+Der Betreiber bestätigte die Installation der geprüften Dateien, die Anlage des
+Dienstkontos und den aktiven Socket. Der erste Scrape aus dem bestehenden
+kind-Node startete den Dienst um **13:04:37 CET**. Vor dem ersten asynchronen
+Sammelzyklus war der Cache noch leer; anschließend waren
+`nvidia_smi_last_collect_success=1` und `nvidia_smi_nvml_return_code=0`.
+Installierte Units und Binary stimmen mit den vorbereiteten Dateien und dem
+fixierten Binary-SHA-256 überein.
+
+| Sicherheitsprüfung | Tatsächlicher Befund |
+|---|---|
+| Prozesskonto | UID/GID 983, ausschließlich eigene Gruppe; kein Login und keine zusätzlichen Gruppen |
+| Kernel-Prozessstatus | Effektive, begrenzende und Ambient-Capabilities leer; `NoNewPrivs=1`, Seccomp-Modus 2 |
+| Live-systemd-Einstellungen | `DevicePolicy=closed`, nur `/dev/nvidia0` und `/dev/nvidiactl` mit `rw`; `PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX`, `ProtectSystem=strict` |
+| Sicherheitsanalyse | `systemd-analyze security`: Expositionswert 1,1, Bewertung OK; kein Beweis vollständiger Isolation allein durch den Score |
+| Tatsächlicher Listener | `172.20.0.1%br-766ff997b3eb:9835`, kein Wildcard-, LAN- oder IPv6-Listener |
+| Positivtests | HTTP 200 aus kind-Node und tatsächlicher Netzwerk-Namespace des bestehenden Prometheus-Pods, Quell-IP `10.244.0.6` |
+| Negativtests | IPv4-/IPv6-Loopback und Host-LAN-Adresse verweigern die Verbindung; Gateway-Zugriffe über erzwungenes Loopback-/LAN-Interface laufen in den Timeout |
+| Betriebszustand | Dienst aktiv, null Neustarts und keine WARN-/ERROR-Logeinträge |
+
+Das Prometheus-Image enthält keine Shell. Der Netzwerktest verwendete deshalb
+die bestehenden Werkzeuge des kind-Nodes mit `nsenter` in die Netzwerk-Namespace
+des tatsächlichen Prometheus-Prozesses. Kein Test-Pod oder Image wurde ergänzt.
+Die Negativtests waren lokale, an Interfaces gebundene Tests; ein physisch
+separater LAN-Client wurde nicht verwendet. Die Namespace-Inode des Host-
+Dienstprozesses war für den Operator nicht lesbar; `PrivateNetwork` wurde über
+die Live-systemd-Konfiguration geprüft. Ein zusätzlicher Versuch, ein gesperrtes
+Gerät zu öffnen, erfolgte nicht. Geräte-Modi und Sicherheitsgrenzen blieben
+unverändert.
+
+Der direkte Messvergleich um **13:07:41 CET** verwendete einen 4,12 Sekunden
+alten Exporter-Sample:
+
+| Messgröße | Host-Exporter | `nvidia-smi` |
+|---|---:|---:|
+| GPU-Auslastung | 26 % | 32 % |
+| VRAM belegt / gesamt | 885,438 / 12.288 MiB | 886 / 12.288 MiB |
+| GPU-Temperatur | 54 °C | 54 °C |
+| Leistungsaufnahme | 23,687 W | 23,48 W |
+| SM-Takt | 652 MHz | 577 MHz |
+| Speichertakt | 810 MHz | 810 MHz |
+
+Um **13:10:05 CET** belegte der Dienst 19,31 MiB RAM, Spitze 20,15 MiB; seit
+Start waren 0,670 CPU-Sekunden verbraucht. Im kurzen 10-Sekunden-Fenster lag die
+mittlere CPU-Nutzung bei 0,113m. Das ist eine Leerlaufbeobachtung, kein Benchmark.
+Zwei optionale NVML-Einstiegspunkte für BBXTime/GPUUptime fehlen im Treiber und
+werden als INFO gemeldet; entsprechende Metriken bleiben aus. Speichertemperatur,
+ECC und MIG sind nicht unterstützt und werden nicht als gültige Nullwerte
+interpretiert.
+
+### Prometheus-Bereitstellung und Live-Abnahme am 01.12.2026
+
+Die frischen vollständigen Pläne erfüllten exakt die Freigabe: `cluster/` und
+`ai/` ohne Änderungen, `apps/` ausschließlich
+`kubernetes_manifest.gpu_host_scrape` neu. Der gespeicherte vollständige apps-
+Plan wurde ohne Targeting angewendet: **1 added, 0 changed, 0 destroyed**.
+Cloudflare-Variablen wurden aus der lokalen Datei in derselben Shell geladen;
+Werte und Plan-/State-Dateien bleiben außerhalb von Git.
+
+| Ereignis | Zeit (CET) / Ergebnis |
+|---|---|
+| ScrapeConfig angelegt | 13:56:21, `monitoring/nvidia-gpu-host`, Label `release=monitoring` |
+| Automatische Konfigurationsübernahme | 13:57:32, Operator und vorhandener Config-Reloader; kein manueller Reload oder Pod-Neustart |
+| Erster geprüfter Scrape | 13:57:52, Target UP, NVML-Sammlung erfolgreich |
+| Zweiter geprüfter Scrape | 13:58:22, Target UP, NVML-Sammlung erfolgreich |
+| Dritter geprüfter Scrape | 13:58:52, Target UP, NVML-Sammlung erfolgreich |
+| Abschlussprüfung | 13:59:21, 13/13 Targets UP; alle zwölf bisherigen Targets unverändert vorhanden und ohne Scrape-Fehler |
+
+Über PromQL wurden alle **elf** erlaubten Telemetrie-/Statusserien einzeln auf
+Vorhandensein und Endlichkeit geprüft: GPU-Information, Auslastung, benutzter
+und gesamter VRAM, GPU-Temperatur, Leistungsaufnahme, SM-/Speichertakt sowie
+Kollektor-Erfolg, Erfolgszeitstempel und NVML-Rückgabecode. Jeder Scrape hatte
+`up=1`, Sammlungserfolg 1 und Rückgabecode 0. Die drei Scrape-Zeitstempel sowie
+die drei Kollektor-Erfolgszeitstempel unterschieden sich jeweils; das Alter der
+Sammlung bei der Abfrage lag bei **21,06 / 18,18 / 20,47 Sekunden**, unter 60 s.
+Es wurden genau die elf freigegebenen `nvidia_smi_*`-Serien aufgenommen.
+
+Plausibilitätsgrenzen: Auslastung 0–1, 0 ≤ belegter VRAM ≤ exakt 12 GiB,
+Temperatur zwischen 0 und 120 °C, nichtnegative Leistung sowie positive Takte.
+Leistung und Takte lagen innerhalb der gegen `nvidia-smi` geprüften Grenzen
+(170 W Power-Limit, maximal 2.100 MHz SM und 7.501 MHz Speicher, mit 15 % bzw.
+10 % Prüftoleranz). Keine fehlenden oder nichtendlichen Werte wurden ersetzt.
+
+Der letzte PromQL-Vergleich wurde um **13:58:58 CET** abgefragt; sein Scrape
+stammt von 13:58:52 CET:
+
+| Messgröße | Prometheus | Aktuelles `nvidia-smi` |
+|---|---:|---:|
+| GPU-Auslastung | 29 % | 25 % |
+| VRAM belegt / gesamt | 826,563 / 12.288 MiB | 819 / 12.288 MiB |
+| GPU-Temperatur | 46 °C | 46 °C |
+| Leistungsaufnahme | 22,942 W | 22,58 W |
+| SM-Takt | 735 MHz | 540 MHz |
+| Speichertakt | 810 MHz | 810 MHz |
+
+In den drei Zyklen lagen die Prometheus-Werte bei 29–32 % GPU-Auslastung,
+817,625–826,563 MiB VRAM, 46–47 °C und 22,706–23,175 W. Exporter sammelt alle
+15 s, Prometheus scrapt alle 30 s; die nachfolgende Treiberabfrage ist daher
+nicht zeitgleich. Desktop und andere Host-Anwendungen können Werte zwischen
+den Messungen verändern. Dies ist ein Plausibilitätsvergleich der gesamten
+GPU, kein neuer Ollama-Inferenz- oder Performance-Test.
+
+Die bestehenden **50 Ressourcen-Spezifikationen und UIDs** sowie **31 Pods samt
+UIDs und Neustartzählern** blieben identisch. Ollama und Open WebUI sind bereit;
+Open-WebUI-Health meldet Erfolg, Ollamas API liefert die drei unveränderten
+Modelldigests. Beide 10-GiB-PVCs bleiben `Bound`; Ollama hält weiterhin als
+einziger Pod Request und Limit `nvidia.com/gpu: 1`. Es wurden keine Testchats
+oder Modelländerungen erzeugt. Eine erneute angemeldete Browser-Abnahme war
+nicht Bestandteil dieser Telemetrieprüfung.
+
+Der Exporter blieb ohne Neustarts und ohne WARN-/ERROR-Logs aktiv. Bei der
+Abschlussprüfung: 20,62 MiB RAM, Spitze 21,80 MiB, zehn Tasks und insgesamt
+5,555 CPU-Sekunden seit Dienststart, innerhalb der unveränderten Limits.
+Prometheus meldet erfolgreichen automatischen Reload und unveränderte Startzeit.
+
+Abschließende vollständige Pläne, `fmt -check` und `validate` sind für alle
+drei Roots erfolgreich:
+
+| Root | Neu | Geändert | Gelöscht | Plan-Exitcode |
+|---|---:|---:|---:|---:|
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 0 | 0 | 0 | 0 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Die bekannten Refresh-Normalisierungen leerer Provider-Felder (`null` gegenüber
+`{}`/`[]`) waren schon in den geprüften Vorplänen enthalten und erzeugen keine
+geplanten Infrastrukturänderungen. Nach dem Apply meldet auch der apps-Refresh
+keine Differenz mehr. Kein weiterer Apply, keine Firewall-/Berechtigungsänderung,
+keine zusätzlichen Dashboards und kein Merge wurden durchgeführt. Damit ist der
+GPU-Monitoring-Meilenstein bereitgestellt und abgenommen; PR #18 bleibt Draft.
 
 ## Kubernetes MCP in VS Code
 
