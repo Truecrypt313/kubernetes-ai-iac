@@ -13,7 +13,7 @@
   "editable": false,
   "graphTooltip": 1,
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -55,18 +55,18 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "# AI infrastructure\n**GPU inference · Kubernetes workloads · Private monitoring**\n\nGPU telemetry covers the **physical Linux Mint host**, including desktop workloads. Node Exporter shares the kind host kernel. Missing data stays missing; GPU charts require a reachable exporter, successful NVML collection and samples newer than 60 seconds."
+        "content": "## AI Infrastructure\n**Private inference · Host GPU · Kubernetes workloads**\n\nHost GPU includes desktop activity; kind shares host kernel accounting. Missing or stale data remains absent."
       }
     },
     {
       "id": 2,
       "type": "stat",
-      "title": "Host GPU · utilization",
+      "title": "GPU load",
       "gridPos": {
         "x": 0,
         "y": 4,
-        "w": 4,
-        "h": 5
+        "w": 8,
+        "h": 4
       },
       "description": "Whole physical GPU, not Ollama-only utilization. Unhealthy or stale collection is excluded.",
       "datasource": {
@@ -84,7 +84,8 @@
           "mappings": [],
           "min": 0,
           "max": 1,
-          "decimals": 1
+          "decimals": 1,
+          "displayName": "GPU load"
         },
         "overrides": []
       },
@@ -111,23 +112,27 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
-        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 3,
       "type": "stat",
-      "title": "Host GPU · VRAM used",
+      "title": "VRAM used",
       "gridPos": {
-        "x": 4,
+        "x": 8,
         "y": 4,
-        "w": 4,
-        "h": 5
+        "w": 8,
+        "h": 4
       },
       "description": "Physical GPU memory used by all host applications; capacity appears in the VRAM history.",
       "datasource": {
@@ -142,7 +147,8 @@
             "mode": "fixed",
             "fixedColor": "blue"
           },
-          "mappings": []
+          "mappings": [],
+          "displayName": "VRAM used"
         },
         "overrides": []
       },
@@ -169,23 +175,27 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
-        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 4,
       "type": "stat",
-      "title": "Node · CPU non-idle",
+      "title": "Node CPU",
       "gridPos": {
-        "x": 8,
+        "x": 16,
         "y": 4,
-        "w": 4,
-        "h": 5
+        "w": 8,
+        "h": 4
       },
       "description": "Node Exporter CPU accounting: 1 - average idle CPU rate. kind shares the host kernel.",
       "datasource": {
@@ -203,7 +213,8 @@
           "mappings": [],
           "min": 0,
           "max": 1,
-          "decimals": 1
+          "decimals": 1,
+          "displayName": "Node CPU"
         },
         "overrides": []
       },
@@ -230,23 +241,27 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
-        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 5,
       "type": "stat",
-      "title": "Node · memory used",
+      "title": "Node RAM",
       "gridPos": {
-        "x": 12,
-        "y": 4,
-        "w": 4,
-        "h": 5
+        "x": 0,
+        "y": 8,
+        "w": 8,
+        "h": 4
       },
       "description": "1 - MemAvailable / MemTotal; includes host memory visible to Node Exporter, not only AI workloads.",
       "datasource": {
@@ -264,7 +279,8 @@
           "mappings": [],
           "min": 0,
           "max": 1,
-          "decimals": 1
+          "decimals": 1,
+          "displayName": "Node RAM"
         },
         "overrides": []
       },
@@ -291,23 +307,27 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
-        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 6,
       "type": "stat",
-      "title": "AI containers · ready",
+      "title": "AI ready",
       "gridPos": {
-        "x": 16,
-        "y": 4,
-        "w": 4,
-        "h": 5
+        "x": 8,
+        "y": 8,
+        "w": 8,
+        "h": 4
       },
       "description": "Ready Ollama and Open WebUI containers in namespace ai. Missing kube-state-metrics is not converted to zero.",
       "datasource": {
@@ -323,7 +343,8 @@
             "fixedColor": "blue"
           },
           "mappings": [],
-          "decimals": 0
+          "decimals": 0,
+          "displayName": "AI ready"
         },
         "overrides": []
       },
@@ -350,23 +371,27 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
-        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 7,
       "type": "stat",
-      "title": "Prometheus targets · up / total",
+      "title": "Targets up / total",
       "gridPos": {
-        "x": 20,
-        "y": 4,
-        "w": 4,
-        "h": 5
+        "x": 16,
+        "y": 8,
+        "w": 8,
+        "h": 4
       },
       "description": "All discovered Prometheus targets. Disappeared targets are not independently detected; see the target history.",
       "datasource": {
@@ -384,7 +409,32 @@
           "mappings": [],
           "decimals": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "UP"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Total"
+              }
+            ]
+          }
+        ]
       },
       "targets": [
         {
@@ -422,21 +472,25 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
+        "orientation": "vertical",
         "textMode": "value_and_name",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": false,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 8,
       "type": "row",
-      "title": "01 / HOST GPU · entire physical RTX 3060",
+      "title": "01 / HOST GPU · RTX 3060",
       "gridPos": {
         "x": 0,
-        "y": 9,
+        "y": 12,
         "w": 24,
         "h": 1
       },
@@ -446,10 +500,10 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Host GPU · utilization",
+      "title": "GPU load history",
       "gridPos": {
         "x": 0,
-        "y": 10,
+        "y": 13,
         "w": 12,
         "h": 8
       },
@@ -533,10 +587,10 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "Host GPU · VRAM / capacity",
+      "title": "VRAM & capacity",
       "gridPos": {
         "x": 12,
-        "y": 10,
+        "y": 13,
         "w": 12,
         "h": 8
       },
@@ -662,10 +716,10 @@
     {
       "id": 11,
       "type": "timeseries",
-      "title": "Host GPU · temperature",
+      "title": "GPU temperature",
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 21,
         "w": 8,
         "h": 8
       },
@@ -748,10 +802,10 @@
     {
       "id": 12,
       "type": "timeseries",
-      "title": "Host GPU · power draw",
+      "title": "GPU power",
       "gridPos": {
         "x": 8,
-        "y": 18,
+        "y": 21,
         "w": 8,
         "h": 8
       },
@@ -834,10 +888,10 @@
     {
       "id": 13,
       "type": "timeseries",
-      "title": "Host GPU · SM / memory clocks",
+      "title": "GPU clocks",
       "gridPos": {
         "x": 16,
-        "y": 18,
+        "y": 21,
         "w": 8,
         "h": 8
       },
@@ -933,10 +987,10 @@
     {
       "id": 14,
       "type": "row",
-      "title": "02 / KUBERNETES NODE · shared host kernel",
+      "title": "02 / NODE · shared host kernel",
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 29,
         "w": 24,
         "h": 1
       },
@@ -946,10 +1000,10 @@
     {
       "id": 15,
       "type": "timeseries",
-      "title": "Node · CPU non-idle",
+      "title": "Node CPU history",
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 30,
         "w": 12,
         "h": 8
       },
@@ -995,7 +1049,8 @@
               "mode": "off"
             }
           },
-          "max": 1
+          "max": 1,
+          "displayName": "Node CPU"
         },
         "overrides": []
       },
@@ -1033,10 +1088,10 @@
     {
       "id": 16,
       "type": "timeseries",
-      "title": "Node · memory / capacity",
+      "title": "Node RAM history",
       "gridPos": {
         "x": 12,
-        "y": 27,
+        "y": 30,
         "w": 12,
         "h": 8
       },
@@ -1083,7 +1138,32 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Used"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Capacity"
+              }
+            ]
+          }
+        ]
       },
       "targets": [
         {
@@ -1132,10 +1212,10 @@
     {
       "id": 17,
       "type": "row",
-      "title": "03 / AI WORKLOADS · Ollama + Open WebUI",
+      "title": "03 / AI · Ollama & Open WebUI",
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 38,
         "w": 24,
         "h": 1
       },
@@ -1145,10 +1225,10 @@
     {
       "id": 18,
       "type": "timeseries",
-      "title": "AI workloads · CPU usage",
+      "title": "AI CPU usage",
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 39,
         "w": 12,
         "h": 8
       },
@@ -1193,7 +1273,8 @@
             "thresholdsStyle": {
               "mode": "off"
             }
-          }
+          },
+          "displayName": "${__field.labels.container}"
         },
         "overrides": []
       },
@@ -1231,10 +1312,10 @@
     {
       "id": 19,
       "type": "timeseries",
-      "title": "AI workloads · memory working set",
+      "title": "AI memory",
       "gridPos": {
         "x": 12,
-        "y": 36,
+        "y": 39,
         "w": 12,
         "h": 8
       },
@@ -1279,7 +1360,8 @@
             "thresholdsStyle": {
               "mode": "off"
             }
-          }
+          },
+          "displayName": "${__field.labels.container}"
         },
         "overrides": []
       },
@@ -1317,12 +1399,12 @@
     {
       "id": 20,
       "type": "timeseries",
-      "title": "AI CPU · usage / requests & limits",
+      "title": "CPU / quotas",
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 47,
         "w": 12,
-        "h": 7
+        "h": 10
       },
       "description": "100% equals the configured request or limit. Usage may exceed a request. Join keys: namespace, pod and container. Missing/zero quotas produce no ratio.",
       "datasource": {
@@ -1368,7 +1450,32 @@
             "axisSoftMax": 1
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${__field.labels.container} / request"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${__field.labels.container} / limit"
+              }
+            ]
+          }
+        ]
       },
       "targets": [
         {
@@ -1417,12 +1524,12 @@
     {
       "id": 21,
       "type": "timeseries",
-      "title": "AI memory · usage / requests & limits",
+      "title": "Memory / quotas",
       "gridPos": {
         "x": 12,
-        "y": 44,
+        "y": 47,
         "w": 12,
-        "h": 7
+        "h": 10
       },
       "description": "Working set divided by a positive configured request or limit. Missing or zero quotas remain absent, never zero-filled.",
       "datasource": {
@@ -1468,7 +1575,32 @@
             "axisSoftMax": 1
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${__field.labels.container} / request"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${__field.labels.container} / limit"
+              }
+            ]
+          }
+        ]
       },
       "targets": [
         {
@@ -1517,11 +1649,11 @@
     {
       "id": 22,
       "type": "table",
-      "title": "AI pods · current phase",
+      "title": "Pod phase",
       "gridPos": {
         "x": 0,
-        "y": 51,
-        "w": 8,
+        "y": 57,
+        "w": 12,
         "h": 7
       },
       "description": "One observed active phase per Ollama/Open WebUI pod from kube-state-metrics. A pod that is absent from the source is not synthesized.",
@@ -1580,6 +1712,10 @@
                 "value": {
                   "type": "color-background"
                 }
+              },
+              {
+                "id": "custom.width",
+                "value": 120
               }
             ]
           }
@@ -1621,7 +1757,7 @@
       ],
       "options": {
         "showHeader": true,
-        "cellHeight": "sm",
+        "cellHeight": "md",
         "sortBy": [
           {
             "displayName": "Pod",
@@ -1633,11 +1769,11 @@
     {
       "id": 23,
       "type": "state-timeline",
-      "title": "AI containers · readiness",
+      "title": "Container readiness",
       "gridPos": {
-        "x": 8,
-        "y": 51,
-        "w": 8,
+        "x": 12,
+        "y": 57,
+        "w": 12,
         "h": 7
       },
       "description": "Observed container readiness (1/0). Gaps indicate missing source data, not a healthy state.",
@@ -1650,7 +1786,8 @@
           "unit": "short",
           "noValue": "No data",
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "gray"
           },
           "mappings": [
             {
@@ -1679,24 +1816,13 @@
           ],
           "min": 0,
           "max": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
           "custom": {
             "lineWidth": 0,
             "fillOpacity": 75,
-            "spanNulls": false
-          }
+            "spanNulls": false,
+            "axisWidth": 120
+          },
+          "displayName": "${__field.labels.container}"
         },
         "overrides": []
       },
@@ -1717,8 +1843,8 @@
       ],
       "options": {
         "mergeValues": true,
-        "showValue": "auto",
-        "alignValue": "left",
+        "showValue": "always",
+        "alignValue": "center",
         "rowHeight": 0.8,
         "legend": {
           "displayMode": "list",
@@ -1734,11 +1860,11 @@
     {
       "id": 24,
       "type": "timeseries",
-      "title": "AI containers · lifetime restarts",
+      "title": "Pod restarts",
       "gridPos": {
-        "x": 16,
-        "y": 51,
-        "w": 8,
+        "x": 0,
+        "y": 64,
+        "w": 24,
         "h": 7
       },
       "description": "Observed cumulative restart counter per pod lifetime; not the number of restarts within the selected time window.",
@@ -1781,9 +1907,11 @@
             },
             "thresholdsStyle": {
               "mode": "off"
-            }
+            },
+            "axisSoftMax": 1
           },
-          "decimals": 0
+          "decimals": 0,
+          "displayName": "${__field.labels.container}"
         },
         "overrides": []
       },
@@ -1821,10 +1949,10 @@
     {
       "id": 25,
       "type": "row",
-      "title": "04 / MONITORING · collection health & target history",
+      "title": "04 / MONITORING · collection & targets",
       "gridPos": {
         "x": 0,
-        "y": 58,
+        "y": 71,
         "w": 24,
         "h": 1
       },
@@ -1834,12 +1962,12 @@
     {
       "id": 26,
       "type": "stat",
-      "title": "GPU exporter · reachable",
+      "title": "GPU exporter",
       "gridPos": {
         "x": 0,
-        "y": 59,
+        "y": 72,
         "w": 6,
-        "h": 5
+        "h": 4
       },
       "description": "Prometheus scrape health only. A successful HTTP scrape does not prove a successful NVML collection.",
       "datasource": {
@@ -1892,7 +2020,8 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "displayName": "GPU exporter"
         },
         "overrides": []
       },
@@ -1919,23 +2048,27 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
-        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 27,
       "type": "stat",
-      "title": "NVML · collection successful",
+      "title": "NVML collection",
       "gridPos": {
         "x": 6,
-        "y": 59,
+        "y": 72,
         "w": 6,
-        "h": 5
+        "h": 4
       },
       "description": "Exporter background collection status; independent of HTTP scrape health.",
       "datasource": {
@@ -1988,7 +2121,8 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "displayName": "NVML collection"
         },
         "overrides": []
       },
@@ -2015,23 +2149,27 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
-        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 28,
       "type": "stat",
-      "title": "NVML · last success age",
+      "title": "Sample age",
       "gridPos": {
         "x": 12,
-        "y": 59,
+        "y": 72,
         "w": 6,
-        "h": 5
+        "h": 4
       },
       "description": "Seconds since the last successful NVML collection. Expected below 60 s; missing data stays No data.",
       "datasource": {
@@ -2060,7 +2198,8 @@
                 "value": 60
               }
             ]
-          }
+          },
+          "displayName": "Sample age"
         },
         "overrides": []
       },
@@ -2087,23 +2226,27 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
-        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 29,
       "type": "stat",
-      "title": "NVML · return code",
+      "title": "NVML code",
       "gridPos": {
         "x": 18,
-        "y": 59,
+        "y": 72,
         "w": 6,
-        "h": 5
+        "h": 4
       },
       "description": "Native NVML result: 0 means success. Unknown nonzero codes remain visible numerically.",
       "datasource": {
@@ -2122,7 +2265,7 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "0 · Success",
+                  "text": "0 · OK",
                   "color": "green"
                 }
               }
@@ -2142,7 +2285,8 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "displayName": "NVML code"
         },
         "overrides": []
       },
@@ -2169,23 +2313,27 @@
           ],
           "fields": ""
         },
-        "orientation": "auto",
-        "textMode": "value_and_name",
+        "orientation": "vertical",
+        "textMode": "value",
         "colorMode": "value",
         "graphMode": "none",
-        "justifyMode": "auto",
-        "wideLayout": true
+        "justifyMode": "center",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 48,
+          "titleSize": 14
+        }
       }
     },
     {
       "id": 30,
       "type": "state-timeline",
-      "title": "Prometheus · all discovered targets",
+      "title": "Target history",
       "gridPos": {
         "x": 0,
-        "y": 64,
+        "y": 76,
         "w": 24,
-        "h": 10
+        "h": 11
       },
       "description": "All existing targets, including the host GPU exporter. Red = observed scrape failure; a gap means missing data. Jobs/instances/metrics paths distinguish kubelet endpoints. No alerts or targets are added by this dashboard.",
       "datasource": {
@@ -2197,7 +2345,8 @@
           "unit": "short",
           "noValue": "No data",
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "gray"
           },
           "mappings": [
             {
@@ -2226,26 +2375,123 @@
           ],
           "min": 0,
           "max": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
           "custom": {
             "lineWidth": 0,
             "fillOpacity": 75,
-            "spanNulls": false
+            "spanNulls": false,
+            "axisWidth": 350
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^monitoring-kube-prometheus-prometheus .*"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Prometheus · ${__field.labels.instance}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^monitoring-kube-prometheus-operator .*"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Operator · ${__field.labels.instance}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^monitoring-grafana .*"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Grafana · ${__field.labels.instance}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^kube-state-metrics .*"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Kube-state · ${__field.labels.instance}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^node-exporter .*"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Node exporter · ${__field.labels.instance}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^nvidia-gpu-host .*"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GPU exporter · ${__field.labels.instance}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^coredns .*"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "CoreDNS · ${__field.labels.instance}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^apiserver .*"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "API server · ${__field.labels.instance}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^kubelet .*"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Kubelet · ${__field.labels.instance} ${__field.labels.metrics_path}"
+              }
+            ]
+          }
+        ]
       },
       "targets": [
         {
@@ -2264,8 +2510,8 @@
       ],
       "options": {
         "mergeValues": true,
-        "showValue": "auto",
-        "alignValue": "left",
+        "showValue": "always",
+        "alignValue": "center",
         "rowHeight": 0.8,
         "legend": {
           "displayMode": "list",
