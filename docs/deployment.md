@@ -44,7 +44,8 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Open WebUI über Cloudflare Access und validiertes HTTPS veröffentlichen, AI-NetworkPolicies aktivieren und externe Browser-Abnahme abschließen
 - [x] Kubernetes Metrics API und `kubectl top` mit vollständiger TLS-Validierung bereitstellen und abnehmen
 - [x] Private Host-GPU-Telemetrie mit eingeschränktem systemd-Dienst und deklarativer Prometheus-ScrapeConfig bereitstellen und abnehmen
-- [ ] Eigenes Grafana AI Infrastructure Dashboard bereitstellen und visuell abnehmen; JSON, Live-Abfragen und ConfigMap-Plan vorbereitet
+- [x] Eigenes Grafana AI Infrastructure Dashboard bereitstellen und Provisionierung, Live-Abfragen und Darstellung von Version 2 technisch prüfen
+- [ ] Persönliche Browser-Abnahme des bereitgestellten AI Infrastructure Dashboards abschließen
 - [ ] Kubernetes-Operator in Go zur Modellverwaltung entwickeln
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
@@ -1199,9 +1200,10 @@ Merge-Prüfung bestätigte alle 13 Targets UP und vollständige Pläne ohne gepl
 ## Grafana AI Infrastructure Dashboard
 
 Stand **01.12.2026**: Das eigene Dashboard ist als JSON versioniert und über
-eine zusätzliche Terraform-ConfigMap vorbereitet. **Kein Apply und kein Merge**
-für diesen Meilenstein; automatische Aufnahme und visuelle Abnahme in Grafana
-werden erst nach gesonderter Bereitstellungsfreigabe geprüft.
+die Terraform-ConfigMap bereitgestellt. Die getrennt freigegebene
+Darstellungsaktualisierung aus `c4a4e5b` läuft als **Dashboard-Version 2**; die
+automatische Provisionierung, sämtliche Panels und Live-Abfragen sind technisch
+geprüft. **Die persönliche Browser-Abnahme steht aus; kein Merge.**
 
 ### Dateien und vorhandene Provisionierung
 
@@ -1213,11 +1215,12 @@ werden erst nach gesonderter Bereitstellungsfreigabe geprüft.
 | Datenquelle | Bestehendes Prometheus, UID `prometheus`; keine neue Datasource und keine API-Zugangsdaten im Dashboard |
 | Bestehender Sidecar | `grafana-sc-dashboard`, WATCH auf `grafana_dashboard=1`, alle Namespaces, Ausgabe nach `/tmp/dashboards` |
 | Bestehender File-Provider | `sidecarProvider`, Root-Verzeichnis ohne zusätzlichen Ordner, Intervall 30 s, `allowUiUpdates=false` |
-| Ansicht | Classic-JSON-Modell, Schema 39 wie vorhandene Chart-Dashboards; 30 Panels einschließlich vier Abschnittszeilen und Einleitung |
+| Ansicht | Dashboard-Version 2, Classic-JSON-Modell mit Schema 39; 30 Panels einschließlich vier Abschnittszeilen und Einleitung |
 | Zeit und Aktualisierung | Standard letzte Stunde, Browser-Zeitzone, Refresh 30 s; Zeitbereich über Grafanas Time Picker wählbar |
 
-Die Live-Prüfung fand Grafana **13.3.2**, eine gesunde Datenbank und 24 bestehende
-Dashboards; die neue UID war unbesetzt. Die Sidecar-/Provider-Einstellungen und
+Vor der Erstbereitstellung fand die Live-Prüfung Grafana **13.3.2**, eine
+gesunde Datenbank und 24 bestehende Dashboards; die neue UID war unbesetzt.
+Nach der Bereitstellung sind 25 Dashboards vorhanden. Die Sidecar-/Provider-Einstellungen und
 die Datasource wurden gegen laufende Ressourcen und das vorhandene Chart
 `kube-prometheus-stack` 94.1.0 geprüft. Der Sidecar kann die neue ConfigMap mit
 seinen bestehenden Berechtigungen übernehmen. Das Helm-Release, dessen Werte,
@@ -1297,8 +1300,9 @@ Die Prüfung ersetzt keine Grafana-Rendering- oder Browser-Abnahme.
 
 Die vollständigen Ausgangspläne waren ohne geplante Änderungen. Ein erster
 apps-Plan scheiterte beim Abruf des unveränderten Charts mit HTTP 618; der
-erneute vollständige Abruf gelang ohne Konfigurationsänderung. Die finalen
-vollständigen Vorschaupläne und `fmt -check` / `validate` ergeben:
+erneute vollständige Abruf gelang ohne Konfigurationsänderung. Die ursprünglichen
+vollständigen Vorschaupläne vor der Erstbereitstellung ergaben bei erfolgreichem
+`fmt -check` / `validate`:
 
 | Root | Neu | Geändert | Gelöscht | Plan-Exitcode |
 |---|---:|---:|---:|---:|
@@ -1306,24 +1310,83 @@ vollständigen Vorschaupläne und `fmt -check` / `validate` ergeben:
 | `apps/` | 1 | 0 | 0 | 2 |
 | `ai/` | 0 | 0 | 0 | 0 |
 
-Die einzige geplante Neuanlage ist die Dashboard-ConfigMap. Bekannte Refresh-
+Die damals einzige geplante Neuanlage war die Dashboard-ConfigMap. Bekannte Refresh-
 Normalisierungen leerer Provider-Felder in `cluster/` und `ai/` verursachen
 keine geplanten Änderungen. Bestehende Ressourcen und die 24 Dashboard-
 ConfigMaps bleiben erhalten; alle 13 Prometheus-Targets sind UP.
 
-### Zugriff und Abnahme nach gesondert genehmigter Bereitstellung
+### Bereitstellung und technische Abnahme von Version 2
 
-1. Frische vollständige Pläne prüfen; nur die einzelne ConfigMap-Neuanlage ohne
-   Bestandsänderungen oder Löschungen separat zum Apply freigeben lassen.
-2. Nach genehmigtem Apply die ConfigMap und die Logs des vorhandenen
-   `grafana-sc-dashboard` auf automatische Übernahme prüfen. Kein manueller
-   Dashboard-Import und kein Grafana-Neustart sind vorgesehen.
-3. Grafana wie unter „Lokales Monitoring“ mit einem an `127.0.0.1` gebundenen
-   Port-Forward öffnen, mit dem bestehenden Konto anmelden und
-   `http://127.0.0.1:3000/d/ai-infrastructure/ai-infrastructure` aufrufen.
-4. Layout, Einheiten, Statusfarben, Zeitbereich und historische Daten visuell
-   abnehmen; alle vorhandenen Dashboards und Targets weiter prüfen. Nicht in
-   den gewählten Zeitraum fallende Messhistorie muss leer bleiben dürfen.
+Die erste, separat genehmigte Bereitstellung ergänzte genau eine ConfigMap:
+`1 added, 0 changed, 0 destroyed`. Der Betreiber nahm anschließend die technische
+Funktion ab. Die danach ausschließlich an der Darstellung vorgenommenen
+Änderungen wurden in Commit `c4a4e5b` geprüft und erneut separat freigegeben.
+Alle 31 Panel-Targets einschließlich PromQL und Datasource-Verweisen sowie die
+Einheiten blieben unverändert. Die Darstellung verwendet kurze Titel und
+Legenden, größere Stat-Karten mit einheitlichen 48-px-Werten, ausreichend Platz
+für Pod-Namen und lesbare Timeline-Zustände.
+
+Die frischen vollständigen Pläne unmittelbar vor dem zweiten Apply enthielten:
+
+| Root | Neu | In-place geändert | Gelöscht | Plan-Exitcode |
+|---|---:|---:|---:|---:|
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 0 | 1 | 0 | 2 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Die einzige Änderung war der JSON-Inhalt von
+`kubernetes_config_map_v1.grafana_ai_dashboard`. Der gespeicherte vollständige
+apps-Plan wurde ohne Targeting angewendet: **0 added, 1 changed, 0 destroyed**.
+Es gab keine zusätzliche Design-, Query-, Helm- oder Infrastrukturänderung.
+
+| Prüfung am 01.12.2026 | Ergebnis |
+|---|---|
+| Automatische Übernahme | Der vorhandene Sidecar schrieb die Datei um **17:53:19 CET** und erhielt HTTP 200 für den automatischen Provider-Reload; kein manueller Import oder Neustart. |
+| Version und Identität | Grafana meldet Version **2**, UID `ai-infrastructure`, `provisioned=true` und `provisionedExternalId=ai-infrastructure.json`; ConfigMap-UID unverändert. |
+| Definition | Alle 30 Paneldefinitionen einschließlich Raster, Titel, Datenquelle, Queries, Einheiten und Darstellungsoptionen stimmen mit `c4a4e5b` überein. |
+| Tatsächlicher Browser | 26 Inhalts-Panels und vier Abschnittszeilen gerendert; keine JavaScript-Ausnahmen oder HTTP-Fehler. Geprüft wurde die echte provisionierte Version ohne Browser-Response-Ersetzung. |
+| Darstellung | Große, einheitliche Stat-Werte, kurze Titel und Legenden, vollständig sichtbare Pod-Namen; grüne Zustände zeigen `UP` bzw. `Ready` statt `1+`. |
+| Statusfarben | Aktuell gesunde Zustände sind grün; die Textzuordnungen für `DOWN` / `Not ready` sind rot, fehlende Zustände grau. Produktionsfehler wurden hierfür nicht absichtlich ausgelöst. |
+| Live-Abfragen | Über die tatsächliche Grafana-Datenquelle UID `prometheus` liefern alle 28 unterschiedlichen Instant-Abfragen und 19 historischen Abfragen endliche Daten ohne Abfragewarnungen. |
+| Historie und Einheiten | Zeitreihen über 15 Minuten mit 30-s-Schritten geprüft; Darstellung in Prozent, IEC-Bytes, mCPU, °C, Watt und MHz/GHz korrekt; standardmäßig letzte Stunde und 30-s-Refresh. |
+| Dashboards | Genau **25** vorhanden; UIDs, Titel und Inhaltsprüfsummen der 24 übrigen Dashboards unverändert. |
+| Monitoring | **13/13** aktive Prometheus-Targets UP und ohne Scrape-Fehler. |
+| Bestandsschutz | Die 50 verglichenen Ressourcen-Spezifikationen/UIDs und 31 Pods samt Neustartzählern sind unverändert; insbesondere kein Anwendungs- oder Grafana-Neustart. |
+
+Die technische Abschlussprüfung erfolgte um **17:54:28 CET**. Vollständige
+Folgepläne sowie `fmt -check` und `validate` sind erfolgreich:
+
+| Root | Neu | Geändert | Gelöscht | Plan-Exitcode |
+|---|---:|---:|---:|---:|
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 0 | 0 | 0 | 0 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Bekannte Refresh-Normalisierungen leerer Provider-Felder in `cluster/` und
+`ai/` erzeugen keine geplanten Infrastrukturänderungen. Die geprüfte
+Dashboard-JSON wurde nach dem Apply nicht weiter verändert. Dieser Stand ist
+technisch geprüft; die persönliche Browser-Abnahme und ein Merge sind noch
+nicht erfolgt.
+
+### Lokaler Zugriff und persönliche Abnahme
+
+Der lokale Zugriff verwendet weiterhin ausschließlich Port-Forwarding:
+
+```sh
+kubectl --kubeconfig=cluster/kubeconfig -n monitoring port-forward --address=127.0.0.1 svc/monitoring-grafana 3000:80
+```
+
+Mit dem bestehenden Grafana-Konto unter
+`http://127.0.0.1:3000/d/ai-infrastructure/ai-infrastructure` anmelden. Es wurden
+keine neuen Konten oder Zugangsdaten angelegt; Zugangsdaten nicht in Chat,
+Repository oder Prüfprotokolle übernehmen.
+
+Für die persönliche Abnahme Layout, Beschriftungen, Einheiten, Statusfarben,
+Zeitbereich und historische Daten prüfen. Nicht in den gewählten Zeitraum
+fallende Messhistorie muss leer bleiben dürfen. Die technische Prüfung ersetzt
+nicht die persönliche Abnahme. Für spätere Änderungen an der JSON-Datei erneut
+einen vollständigen Plan prüfen; eine Aktualisierung der bestehenden ConfigMap
+benötigt eine eigene Apply-Freigabe.
 
 Es gibt keinen neuen öffentlichen Zugang und keine Änderung an GPU Exporter,
 Ollama, Open WebUI oder deren GPU-/Netzwerkkonfiguration. Die bestehende
