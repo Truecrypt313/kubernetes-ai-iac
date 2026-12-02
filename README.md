@@ -16,9 +16,9 @@ A self-hosted AI platform built with Kubernetes, Terraform, Ollama and Open WebU
 ![Open WebUI](https://img.shields.io/badge/Open_WebUI-334155?style=flat-square)
 ![Cloudflare](https://img.shields.io/badge/Cloudflare-334155?style=flat-square&logo=cloudflare&logoColor=F38020)
 
-[**Open WebUI ↗**](https://openweb.motion1.de) · [Website demo ↗](https://lab.motion1.de) · [Architecture](#architecture) · [Deployment guide — German](docs/deployment.md) · [Roadmap](#roadmap)
+[**Open WebUI ↗**](https://openweb.motion1.de) · [**Grafana ↗**](https://grafana.motion1.de) · [Website demo ↗](https://lab.motion1.de) · [Architecture](#architecture) · [Deployment guide — German](docs/deployment.md) · [Roadmap](#roadmap)
 
-**Access:** Open WebUI requires the approved operator's email PIN and an existing application account. Both services run on a local workstation; availability depends on the workstation and tunnel. The public website serves the default Nginx page.
+**Access:** Open WebUI and Grafana require the approved operator's email PIN and an existing application account. These services run on a local workstation; availability depends on the workstation and tunnel. The public website serves the default Nginx page.
 
 ## Platform at a glance
 
@@ -28,7 +28,7 @@ A self-hosted AI platform built with Kubernetes, Terraform, Ollama and Open WebU
 | Inference | NVIDIA · CDI · Ollama | Verified GPU inference, three persistent local models and automated model-pull jobs behind a private ClusterIP service. |
 | Chat | Open WebUI | Multiple accounts, admin-managed model access, independent conversations and protected persistent storage. |
 | HTTPS & access | Cloudflare · Traefik · cert-manager | Explicit Access allowlist, DNS and tunnel managed as code, automated Let's Encrypt certificates and validated origin TLS; no router port forwarding. |
-| Observability | Prometheus · Grafana · Metrics Server | Prometheus Operator, Node Exporter and kube-state-metrics; private dashboards, Node/Pod CPU and RAM through the Metrics API and `kubectl top`, and private NVIDIA host telemetry through NVML. |
+| Observability | Prometheus · Grafana · Metrics Server | Prometheus Operator, Node Exporter and kube-state-metrics; Access-protected Grafana dashboards, Node/Pod CPU and RAM through the Metrics API and `kubectl top`, and private NVIDIA host telemetry through NVML. |
 | Operations | Codex · Kubernetes MCP | Read-only inspection of approved `web` and `monitoring` resources from VS Code; reviewed plans before infrastructure changes. |
 
 ## Architecture
@@ -39,7 +39,7 @@ A self-hosted AI platform built with Kubernetes, Terraform, Ollama and Open WebU
 
 Cloudflare terminates browser TLS. Inside the cluster, cloudflared connects to `https://traefik.web.svc.cluster.local:443` and validates the origin certificate against **`lab.motion1.de`** (`no_tls_verify = false`). Traefik forwards HTTP to two Nginx replicas behind a ClusterIP service. Internal HTTP ingress remains available as a deliberate rollback option; TLS failures do not trigger an automatic downgrade.
 
-cert-manager uses Cloudflare DNS-01 validation with separate staging and production issuers. The monitoring stack has no public Ingress. Kubernetes MCP runs locally over stdio, using a separate ServiceAccount and kubeconfig.
+cert-manager uses Cloudflare DNS-01 validation with separate staging and production issuers. Grafana uses its existing HTTPS ingress behind Cloudflare Access; Prometheus and the other monitoring services remain private. Kubernetes MCP runs locally over stdio, using a separate ServiceAccount and kubeconfig.
 
 The `ai` namespace adds a private Ollama ClusterIP service and a protected model PVC. The RTX 3060 is allocated through containerd CDI and the official NVIDIA Device Plugin. All three existing models have passed GPU inference checks. A matched warm benchmark of `qwen2.5:1.5b` measured **24.25 tokens/s on CPU and 174.33 tokens/s on GPU (7.19×)**; the first GPU warm-up took about 69 seconds and is excluded from that comparison. [AI installation, measurements and limitations →](docs/deployment.md#ollama-und-optionale-nvidia-gpu-integration)
 
@@ -84,7 +84,9 @@ The `kube-prometheus-stack` Helm release provides cluster, node and workload das
 
 </details>
 
-Prometheus retains metrics for 24 hours. Prometheus and Grafana use temporary storage, and Alertmanager is disabled. This is a single-node learning environment; persistent monitoring storage and high availability are outside the current implementation. [Local access and operational notes →](docs/deployment.md#lokales-monitoring)
+Prometheus retains metrics for 24 hours on temporary storage, and Alertmanager is disabled. **Grafana runs with one ready replica on the protected 10 GiB PVC.** Recovery preserved all 25 dashboard models, 50 permission entries, the existing user and both data sources; the AI dashboard remains version 2. The chart's native dashboard initialization prevents the provisioning startup race, and Helm and Terraform are consistent. All previous backups are preserved.
+
+Grafana is published at **[grafana.motion1.de](https://grafana.motion1.de)** through the existing tunnel and validated origin HTTPS. A separate Cloudflare Access application requires the same operator email-PIN allowlist as Open WebUI and mandatory connector JWT validation, followed by the existing Grafana login. **Personal external browser acceptance passed on 2 December 2026.** Prometheus remains private. [Recovery and publication checks →](docs/deployment.md#grafana-recovery-und-veröffentlichung)
 
 ### Kubernetes Metrics API
 
@@ -186,6 +188,13 @@ For exact versions, required environment variables, installation ordering, port-
 - [x] Deploy and accept private host GPU telemetry with a restricted systemd service and declarative Prometheus ScrapeConfig.
 - [x] Deploy the versioned AI Infrastructure Grafana dashboard and verify provisioning, live queries and version 2 presentation.
 - [x] Complete personal browser acceptance of the deployed AI Infrastructure dashboard.
+- [x] Complete Grafana publication phase 1: verify a consistent backup and an isolated restore, preserve accounts and permissions, and remove temporary test containers. [Acceptance results →](docs/deployment.md#abschluss-phase-1-vollständig-bestanden)
+- [x] Complete Grafana publication phase 2: provision the protected 10 GiB PVC and verify `Pending` is caused by `WaitForFirstConsumer`. [Storage acceptance →](docs/deployment.md#grafana-veröffentlichung-phase-2-persistenter-speicher)
+- [x] Complete Grafana publication phase 3, step 1: deploy and verify staging TLS, DNS-01 validation and challenge cleanup. [TLS acceptance →](docs/deployment.md#grafana-veröffentlichung-phase-3-tls-und-privater-ingress)
+- [x] Complete Grafana publication phase 3, step 2: deploy production TLS and verify DNS-01 cleanup, hostname, validity and the chain against system CAs. [Production acceptance →](docs/deployment.md#schritt-2-production-zertifikat-bereitgestellt-und-geprüft)
+- [x] Complete Grafana publication phase 3, step 3: deploy and accept private HTTPS ingress, validated TLS and public Host-header isolation; **phase 3 complete**. [Private HTTPS acceptance →](docs/deployment.md#freigegebenes-privates-ingress-apply-und-phase-3-abnahme)
+- [x] Complete Grafana publication phase 4: recover the original data on the PVC, enable native dashboard initialization and verify login, all dashboards, permissions and 13/13 targets. [Recovery →](docs/deployment.md#grafana-recovery-und-veröffentlichung)
+- [x] Publish existing Grafana at `grafana.motion1.de` behind a separate Cloudflare Access application, the shared operator allowlist, mandatory JWT validation and fully validated HTTPS; personal external browser acceptance passed on 2 December 2026.
 - [ ] Build a Kubernetes operator in Go for model management after GPU integration.
 - [ ] Add GitHub Actions for code validation.
 - [ ] Verify a complete infrastructure teardown and rebuild.

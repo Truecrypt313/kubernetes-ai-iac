@@ -202,9 +202,38 @@ resource "helm_release" "monitoring" {
     }
 
     grafana = {
-      enabled = true
-      ingress = { enabled = false }
-      service = { type = "ClusterIP" }
+      enabled            = true
+      ingress            = { enabled = false }
+      service            = { type = "ClusterIP" }
+      persistence        = { enabled = true, existingClaim = "grafana-data" }
+      deploymentStrategy = { type = "Recreate" }
+      # The separately approved migration must prepare UID/GID 472 on the PVC.
+      # Avoid adding the chart's root init-chown-data container.
+      initChownData = { enabled = false }
+      # Native sidecar initial sync completes before Grafana reads provisioned dashboards.
+      sidecar = {
+        dashboards = {
+          initDashboards = true
+          restartPolicy  = "Always"
+          skipReload     = true
+          startupProbe = {
+            httpGet          = { path = "/healthz", port = 8084 }
+            periodSeconds    = 2
+            failureThreshold = 60
+          }
+        }
+      }
+      "grafana.ini" = {
+        server = {
+          domain   = "grafana.motion1.de"
+          root_url = "https://grafana.motion1.de/"
+          protocol = "http"
+        }
+        security = {
+          cookie_secure   = true
+          cookie_samesite = "lax"
+        }
+      }
     }
 
     # Diese Metrik-Endpunkte sind in kind nur auf Loopback gebunden.
@@ -306,14 +335,27 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "lab" {
             aud_tag   = [cloudflare_zero_trust_access_application.open_webui.aud]
           }
         }
-    }] : [], [{ service = "http_status:404" }])
+        }] : [], [{
+        hostname = local.grafana_hostname
+        service  = "https://${helm_release.traefik.name}.${helm_release.traefik.namespace}.svc.cluster.local:443"
+        origin_request = {
+          origin_server_name = local.grafana_hostname
+          http_host_header   = local.grafana_hostname
+          no_tls_verify      = false
+          access = {
+            required  = true
+            team_name = var.open_webui_access_team_name
+            aud_tag   = [cloudflare_zero_trust_access_application.grafana.aud]
+          }
+        }
+    }, { service = "http_status:404" }])
   }
 
-  depends_on = [kubernetes_ingress_v1.open_webui_https]
+  depends_on = [kubernetes_ingress_v1.open_webui_https, kubernetes_ingress_v1.grafana_https]
 
   lifecycle {
     precondition {
-      condition     = var.open_webui_https_stage != "publish" || var.open_webui_access_team_name != null
+      condition     = var.open_webui_access_team_name != null
       error_message = "Publishing requires the real Zero Trust team name for mandatory Access JWT validation."
     }
   }
