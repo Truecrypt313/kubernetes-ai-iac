@@ -28,3 +28,13 @@ kubeconfig.*
 *.pem
 *.p12
 *.pfx
+
+# Local Grafana data and backup artifacts (never repository content)
+/backups/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+grafana-data*.tar*

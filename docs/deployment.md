@@ -46,6 +46,13 @@ Das Projekt dient als DevOps-Portfolio und demonstriert KI-gestützte Infrastruc
 - [x] Private Host-GPU-Telemetrie mit eingeschränktem systemd-Dienst und deklarativer Prometheus-ScrapeConfig bereitstellen und abnehmen
 - [x] Eigenes Grafana AI Infrastructure Dashboard bereitstellen und Provisionierung, Live-Abfragen und Darstellung von Version 2 technisch prüfen
 - [x] Persönliche Browser-Abnahme des bereitgestellten AI Infrastructure Dashboards abschließen
+- [x] Grafana-Veröffentlichung, Phase 1: konsistentes Backup und isolierte Wiederherstellung einschließlich Konten/Berechtigungen abnehmen und temporäre Testcontainer entfernen
+- [x] Grafana-Veröffentlichung, Phase 2: geschützten 10-GiB-PVC bereitstellen und `Pending` durch `WaitForFirstConsumer` nachweisen
+- [x] Grafana-Veröffentlichung, Phase 3 Schritt 1: Staging-TLS bereitstellen, DNS-01-Ausstellung und TXT-Bereinigung erfolgreich prüfen
+- [x] Grafana-Veröffentlichung, Phase 3 Schritt 2: Production-TLS bereitstellen und DNS-01-Bereinigung, Hostname, Gültigkeit sowie vertrauenswürdige Zertifikatskette prüfen
+- [x] Grafana-Veröffentlichung, Phase 3 Schritt 3: privaten HTTPS-Ingress bereitstellen, TLS und öffentliche Host-Header-Isolation erfolgreich abnehmen; Phase 3 abgeschlossen
+- [x] Grafana-Veröffentlichung, Phase 4: Originaldaten auf PVC erhalten, Helm-Recovery und native Dashboard-Initialisierung abschließen; Login, 25 Dashboards, 50 Berechtigungen und 13/13 Targets prüfen
+- [x] Bestehendes Grafana über `grafana.motion1.de` mit eigener Cloudflare-Access-Application, Betreiber-Allowlist, verpflichtender JWT-Prüfung und validiertem HTTPS veröffentlichen; persönliche externe Browser-Abnahme am 02.12.2026 erfolgreich, Prometheus bleibt privat
 - [ ] Kubernetes-Operator in Go zur Modellverwaltung entwickeln
 - [ ] GitHub Actions für Codevalidierung einrichten
 - [ ] Vollständigen Aufbau und Abbau testen
@@ -1409,6 +1416,2317 @@ Es gibt keinen neuen öffentlichen Zugang und keine Änderung an GPU Exporter,
 Ollama, Open WebUI oder deren GPU-/Netzwerkkonfiguration. Die bestehende
 24-Stunden-Retention und der temporäre Prometheus-/Grafana-Speicher bleiben
 unverändert; insbesondere existiert keine GPU-Historie vor dem ersten Scrape.
+
+## Grafana-Veröffentlichung: Phase 1 Backup und Wiederherstellung
+
+Stand **01.12.2026, 20:32 Uhr MEZ**: Branch `feature/grafana-publication`.
+**Phase 1 vollständig bestanden:** konsistenter Produktionssnapshot, geprüfte
+Sicherung und echte isolierte Wiederherstellung einschließlich bestehendem Login,
+25 Dashboardmodellen, 50 Berechtigungseinträgen, einem Benutzer samt Admin-Rolle
+und zwei Datenquellen. Temporäre Backup-/Restore-/Testcontainer entfernt,
+sämtliche Sicherungsdateien erhalten; Produktion unverändert, 13/13 Targets UP.
+
+Der erste Lauf scheiterte am positionsabhängigen Berechtigungsvergleich und
+wurde zunächst gestoppt. Ursachenanalyse, gezielte Vergleichskorrektur und die
+vollständige Wiederholung wurden nacheinander ausdrücklich freigegeben. Die
+folgenden historischen Nachweise bleiben erhalten; die abschließende Abnahme
+steht unter „Abschluss: Phase 1 vollständig bestanden“. Die eigentliche
+Grafana-Veröffentlichung ist weiterhin nicht implementiert.
+
+### Ausgangslage und bereits lokal gesicherter Kontext
+
+Grafana 13.3.2 läuft im distroless-Container als UID/GID 472, Datenbank SQLite,
+aktuell ohne WAL (`wal=false`). `/var/lib/grafana` liegt auf `emptyDir`; kein PVC
+in `monitoring`. Der bestehende Pod darf weder gelöscht, skaliert noch ersetzt
+werden. Ein normaler Datenbank-Dateidownload einer laufenden Instanz zählt
+ausdrücklich nicht als gültiges Backup.
+
+Das vorhandene Sidecar-Image enthält Python 3.14.10 und SQLite 3.53.4 samt
+Online-Backup-API, hat jedoch keinen Mount des Grafana-Datenvolumes. Auf dem
+kind-Node sind weder Python noch sqlite3 verfügbar. Der vorgeschlagene Weg
+verwendet daher das bereits im Cluster eingesetzte Sidecar-Image als ausdrücklich
+freigegebenes Docker-Werkzeug, ohne Änderung des Grafana-Pods oder seiner
+Berechtigungen. Kein Ephemeral Container, kein Host-Netzwerk, kein Docker-Socket
+und kein Zugriff auf andere Pod-Volumes werden in den Hilfscontainer eingebaut.
+
+Die rein lesende Erfassung erfolgt vom Repository-Root:
+
+```sh
+umask 077
+grafana_bundle="$HOME/.config/kubernetes-ai-iac/backups/grafana/phase1-$(date -u +%Y%m%dT%H%M%SZ)"
+python3 -B ops/grafana/inventory.py --output "$grafana_bundle"
+```
+
+Das Skript verweigert ein Ziel im Repository oder ein bereits vorhandenes
+Zielverzeichnis. Für weitere Erfassungen einen neuen eindeutigen Namen wählen.
+Der bestehende lokale Grafana-Port-Forward auf `127.0.0.1:3000` muss erreichbar
+sein. Falls er fehlt, darf für die lesende Erfassung ein ausschließlich lokaler
+Forward wie im Abschnitt „Lokales Monitoring“ verwendet werden.
+
+Tatsächliche Ausgangswerte: **25 Dashboards, ein Benutzer mit Organisationsrolle
+Admin, 50 über die API gelieferte Dashboard-Berechtigungseinträge, keine zusätzlichen
+Ordner, zwei Datenquellen und 13/13 Targets UP**.
+Die Datenquellen sind Prometheus und die bereits vorhandene Alertmanager-
+Konfiguration; Alertmanager bleibt wie bisher deaktiviert. Dashboardmodelle,
+Dashboard-/Ordnerberechtigungen, Benutzer, Organisationsrollen, Datenquellen,
+Org-Präferenzen und Targets werden privat in `inventory.json` erfasst.
+
+Die lokale Konfigurationssicherung enthält relevante ConfigMaps, das bestehende
+Grafana-Admin-Secret, `grafana.ini`, die tatsächliche `defaults.ini`, Prozess-
+Environment und Startargumente sowie die konkreten Image-Digests und den
+Volume-Pfad. Sie enthält daher **Secrets** und darf weder ausgegeben noch in
+Git übernommen werden. `inventory-manifest.json` führt SHA-256-Prüfsummen und
+markiert zum Zeitpunkt dieser reinen Inventarisierung
+`database_backup_complete=false` und `restore_test_complete=false`. Dieses
+ursprüngliche Manifest bleibt unverändert. Spätere Ergebnisse stehen separat in
+`phase1-acceptance.json`; die Laufzeit-Restore-Abnahme ist dort ausdrücklich
+fehlgeschlagen, nicht als erfolgreich markiert.
+
+### Sicherungsverfahren und tatsächlich ausgeführte Befehle
+
+Der Docker-Node besitzt ein bestehendes benanntes Volume an `/var`. Daraus
+ermittelt `inventory.py` genau den Host-Pfad des `storage`-emptyDir des erfassten
+Grafana-Pods. Der Hilfscontainer erhält **nur dieses Verzeichnis read-only**.
+Er läuft als UID/GID 472 mit leerem Capability-Set, `no-new-privileges`,
+read-only Root-Dateisystem, ohne Netzwerk und mit begrenzten Ressourcen.
+`/work` ist ein begrenztes tmpfs außerhalb des kind-Clusters.
+
+`sqlite_snapshot.py` öffnet die Quelle mit SQLite-URI `mode=ro` und verwendet
+`Connection.backup()` für einen transaktionskonsistenten Snapshot. Kein
+`immutable=1`, kein `cp`/`docker cp` der laufenden Datenbank, kein Stoppen oder
+Pausieren von Grafana. Die API arbeitet auch bei aktiver Datenbank, kann aber
+kurzzeitig mit Schreibern um Locks konkurrieren. Bei Fehlern oder Zeitüberschreitung
+wird abgebrochen, nicht auf eine Rohkopie zurückgefallen. Siehe
+[SQLite Online Backup API](https://www.sqlite.org/backup.html).
+
+Nach erfolgreicher Snapshot-Erstellung werden `integrity_check`,
+`foreign_key_check`, Tabellenzählungen und SHA-256 geprüft. Alle übrigen Dateien
+im Datenverzeichnis einschließlich Plugins werden erfasst; Änderungen daran
+während der Sicherung oder bislang unbehandelte Symlinks führen zum Abbruch.
+Während des Sicherungsfensters keine administrativen Konfigurations-/Plugin-
+Änderungen vornehmen. Datenbank, WAL/SHM/Journal werden niemals unabhängig als
+vermeintlicher Snapshot zusammenkopiert.
+
+Die frische Inventarisierung wurde in
+`~/.config/kubernetes-ai-iac/backups/grafana/phase1-20261201-approved` abgelegt.
+Die Wiederherstellungskopie liegt daneben mit Suffix `-restore-test`.
+Pod-UID, Neustartzähler und konkrete Mount-Zuordnung wurden vor dem Start erneut
+geprüft. Folgende Befehle beschreiben die ausgeführte Abfolge; **nicht auf den
+vorhandenen Sicherungsverzeichnissen erneut ausführen**. Für einen späteren Lauf
+neues Zielverzeichnis und erneute Freigabe verwenden; bei jedem Fehler stoppen.
+
+```sh
+set -e
+umask 077
+# grafana_bundle zeigt auf die frische, private Inventarisierung.
+grafana_source="$(python3 -B -c 'import json,sys; print(json.load(open(sys.argv[1]+"/source.json"))["host_path"])' "$grafana_bundle")"
+grafana_helper="$(python3 -B -c 'import json,sys; print(json.load(open(sys.argv[1]+"/source.json"))["helper_image"])' "$grafana_bundle")"
+grafana_image="$(python3 -B -c 'import json,sys; print(json.load(open(sys.argv[1]+"/source.json"))["grafana_image"])' "$grafana_bundle")"
+
+# Fehlende Images wurden nach Freigabe anhand dieser fixierten Digests geladen.
+docker image inspect "$grafana_helper" >/dev/null 2>&1 || docker pull "$grafana_helper"
+docker image inspect "$grafana_image" >/dev/null 2>&1 || docker pull "$grafana_image"
+
+docker create --name grafana-backup-phase1 --pull=never \
+  --network=none --read-only --cap-drop=ALL \
+  --security-opt=no-new-privileges:true --user=472:472 \
+  --pids-limit=64 --memory=256m --cpus=0.5 --log-driver=none \
+  --tmpfs /work:rw,noexec,nosuid,nodev,size=128m,mode=0700,uid=472,gid=472 \
+  --mount "type=bind,src=$grafana_source,dst=/source,readonly" \
+  --mount "type=bind,src=$(pwd)/ops/grafana/sqlite_snapshot.py,dst=/snapshot.py,readonly" \
+  --entrypoint python3 "$grafana_helper" -B /snapshot.py >/dev/null
+
+# Vor Start die tatsächliche Container-Konfiguration prüfen und privat sichern.
+docker inspect --format '{{json .HostConfig}}' grafana-backup-phase1 \
+  > "$grafana_bundle/backup-host-config.json"
+docker inspect --format '{{json .Mounts}}' grafana-backup-phase1 \
+  > "$grafana_bundle/backup-mounts.json"
+# Verlangt: beide Bind-Mounts RW=false, NetworkMode=none, keine Ports,
+# Privileged=false, ReadonlyRootfs=true, CapDrop=[ALL], User=472:472,
+# no-new-privileges, keine Devices und kein Docker-Socket. Sonst stoppen.
+test "$(docker inspect --format '{{.Config.User}}' grafana-backup-phase1)" = '472:472'
+
+docker start --attach grafana-backup-phase1 \
+  > "$grafana_bundle/grafana-data.tar.partial"
+test "$(docker inspect --format '{{.State.Status}}' grafana-backup-phase1)" = exited
+test "$(docker inspect --format '{{.State.ExitCode}}' grafana-backup-phase1)" = 0
+mv "$grafana_bundle/grafana-data.tar.partial" "$grafana_bundle/grafana-data.tar"
+sha256sum "$grafana_bundle/grafana-data.tar" > "$grafana_bundle/archive.sha256"
+sha256sum --check "$grafana_bundle/archive.sha256"
+
+grafana_restore="${grafana_bundle}-restore-test"
+python3 -B ops/grafana/verify.py \
+  --archive "$grafana_bundle/grafana-data.tar" --output "$grafana_restore"
+```
+
+`verify.py` extrahiert ausschließlich reguläre Dateien in ein neues privates
+Host-Verzeichnis. Absolute Pfade, `..`, Links, doppelte Einträge, unvollständige
+Archive und Hash-Abweichungen werden abgewiesen. Es prüft SQLite erneut und
+vergleicht alle Tabellenzählungen. Eine erfolgreiche Offline-Prüfung ist noch
+kein bestandener Grafana-Laufzeittest.
+
+Der tatsächlich ausgeführte Aufruf speicherte Argumentliste, vollständige
+Sicherheitsprüfung und Exit-Status privat als `backup-create-command.json`,
+`backup-container-security.json` und `backup-exit-state.json`; die Archiv-Prüfsumme
+steht in `archive-checksum.json`. `--log-driver=none` verhindert eine zusätzliche
+Kopie des binären Tar-Streams im Docker-Log. Den Stream niemals im Terminal
+oder als `docker logs` ausgeben.
+
+### Isolierter Grafana-Wiederherstellungstest
+
+Der Test verwendet nur die wiederhergestellte Kopie und das exakt erfasste
+Grafana-Image, niemals das Produktionsvolume. Die gleiche Konfiguration,
+`defaults.ini` und die gesicherten `GF_*`-Variablen erhalten die bestehende
+Verschlüsselungskonfiguration. Die ursprünglichen Zugangsdaten werden nicht
+rotiert. Unbehandelte `__FILE`-Secrets, Kommandozeilen-Key-Overrides oder
+mehrzeilige Environment-Werte führen zu einem Stopp für eine explizite Zuordnung.
+
+Die Dateiprovisionierung wird aus den gesicherten ConfigMaps rekonstruiert.
+Das darf eine fehlende Datenbanksicherung nicht kaschieren: Zuerst muss die
+unveränderte SQLite-Kopie offline bestehen; anschließend werden die tatsächlichen
+Dashboardmodelle, Benutzer, Rollen, Berechtigungen und Datenquellen über die
+Grafana-API mit der Ausgangsinventur verglichen.
+
+```sh
+# Nach Freigabe und erfolgreicher Offline-Prüfung ausgeführt:
+python3 -B ops/grafana/prepare_restore.py \
+  --bundle "$grafana_bundle" --restore "$grafana_restore"
+
+# Vor Ausführung die erzeugte Argumentliste prüfen (keine Secret-Werte enthalten).
+python3 -B -c 'import json,subprocess,sys; subprocess.run(json.load(open(sys.argv[1])),check=True)' \
+  "$grafana_restore/restore-command.json"
+
+python3 -B ops/grafana/restore_check.py --bundle "$grafana_bundle" \
+  --container grafana-restore-phase1 --approved-isolated-test \
+  > "$grafana_restore/restore-api-check.json"
+
+# Ausschließlich nach vollständig erfolgreicher Abnahme und Produktionskontrolle:
+docker stop --time=30 grafana-restore-phase1
+# Vor Entfernen Exit-Code 0, kein OOM und die gespeicherten Container-IDs prüfen.
+docker rm grafana-backup-phase1 grafana-restore-phase1
+```
+
+Die Instanz erhält keine Portfreigabe und `--network=none`, läuft ohne
+Capabilities als normaler Host-Benutzer und schreibt nur in die lokale
+Wiederherstellungskopie sowie tmpfs. Ein weiterer kurzlebiger, eingeschränkter
+Python-Client teilt ausschließlich diesen netzlosen Namespace und prüft die
+API über dessen Loopback. Zusätzlich wird der normale `/login`-Aufruf mit den
+bestehenden Zugangsdaten geprüft: Session-Cookie und `/api/user` ohne Basic-Auth.
+Zugangsdaten werden per stdin übertragen, nicht in
+Prozessargumenten. Die ursprünglichen Prometheus-/Cloudflare-/Ollama-Endpunkte
+werden vom Restore-Test nicht kontaktiert. Deshalb beweist dieser Test den
+Datenerhalt und Login/API-Zugriff, nicht die Erreichbarkeit produktiver
+Datenquellen aus dem Testcontainer.
+
+`--approved-isolated-test` ist nur eine technische Ausführungssperre; es ersetzt
+keine Betreiberfreigabe. Bei Fehlern sofort stoppen und berichten; kein
+automatischer Restore in Produktion und keine automatische Fehlerbehebung.
+
+### Erster Abnahmelauf vom 01.12.2026, abgebrochen
+
+| Prüfung | Tatsächliches Ergebnis |
+| --- | --- |
+| Images | Beide Downloads erfolgreich; RepoDigest und Linux/amd64 geprüft. |
+| Backup-Sandbox | UID/GID 472, keine Capabilities, `no-new-privileges`, read-only Root und beide Bind-Mounts, kein Netzwerk/Port/Socket/Device. 256 MiB RAM, 0,5 CPU, 64 Prozesse; 128-MiB-tmpfs. |
+| Snapshot | SQLite Online Backup API mit SQLite 3.53.4, Exit-Code 0, leeres stderr; keine Rohkopie der laufenden Datenbank. |
+| Archiv | 57.722.880 Bytes; 552 Datendateien einschließlich Datenbank und Plugins, zusätzlich Manifest. Sämtliche Datei-Hashes und separate Archiv-SHA-256 erneut geprüft. |
+| SQLite | `integrity_check=ok`, keine Fremdschlüsselfehler; alle 93 Tabellenzählungen nach Offline-Restore identisch. |
+| Konfiguration | Alle Kontext-Prüfsummen unverändert; tatsächliche INI-Dateien, Environment, Admin-Secret, Verschlüsselungskontext und Provisionierungs-ConfigMaps privat gesichert. |
+| Isolierte Instanz | Dasselbe gepinnte Grafana-Image, UID/GID des normalen Host-Benutzers, keine Capabilities/Devices/Ports/Netzwerkanbindung. Nur Wiederherstellungskopie und tmpfs beschreibbar. 512 MiB RAM, 1 CPU, 128 Prozesse; Produktionsvolume nicht eingebunden. |
+| Bestehender Login | Basic-authentifizierte API sowie normaler Login mit Session-Cookie und anschließendem `/api/user` erfolgreich. Keine Zugangsdaten geändert. |
+| Dashboard-Prüfung | Menge der 25 Dashboard-UIDs identisch. Danach `AssertionError` beim exakten Vergleich einer Dashboard-Berechtigungsantwort (`CLIENT`, Zeile 30 in `restore_check.py`). Ursache ungeklärt; weder Datenverlust noch vollständiger Berechtigungserhalt dadurch bewiesen. |
+| Vollständige Restore-Abnahme | **Nicht bestanden.** Die nachgelagerten API-Vergleiche aller Benutzer, Rollen, Datenquellen und Berechtigungen wurden wegen des Abbruchs nicht abgeschlossen. Kein Retry und keine Normalisierung der Antworten zur Umgehung des Fehlers. |
+| Isolierte Logs | HTTP-Server gestartet, Migrationen abgeschlossen, kein Hinweis auf `permission denied` oder `database is locked`. Fehlerkategorien bei Update-Check sowie Plugin-/Alerting-Provisionierung erfasst; nicht pauschal als harmlos abgenommen. Netzwerkzugriffe der Testinstanz sind absichtlich blockiert. |
+| Temporäre Container | `grafana-backup-phase1`: beendet, Exit 0. `grafana-restore-phase1`: läuft weiterhin isoliert, Neustarts 0. Kurzlebiger API-Client `grafana-restore-check-phase1` durch `--rm` entfernt. Keine abschließende Bereinigung nach fehlgeschlagener Abnahme. |
+| Produktionskontrolle, 19:50 Uhr MEZ | Grafana 13.3.2, Datenbank `ok`; 25 Dashboards, ein Benutzer, 50 API-Berechtigungseinträge, zwei unveränderte Datenquellen; 13/13 Prometheus-Targets UP. |
+| Produktions-Pod | UID `f475c173-30e0-4b03-beab-adcb19514add` und sämtliche Container-IDs unverändert. Alle drei Container Ready, weiterhin jeweils drei Neustarts. Kein Löschen, Skalieren, Ersetzen oder Ephemeral Container. |
+
+Verwendete Image-Referenzen:
+
+```text
+quay.io/kiwigrid/k8s-sidecar@sha256:52d311dcedd587421a236c4d6c621f05614c40a51386e955e0699dca97ec0880
+docker.io/grafana/grafana@sha256:d9425e704fa9dff189966b827fbc9b63befc5b443999c7b82193f1b1a73c74f7
+```
+
+Die 50 Berechtigungseinträge sind API-Ergebnisse über 25 Dashboards, nicht die
+Behauptung von 50 unabhängigen SQLite-ACL-Zeilen. Die Dateiprovisionierung bleibt
+Bestandteil der Sicherung. Private Detailbelege liegen im Backup-Verzeichnis:
+`phase1-acceptance.json`, `restore-api-check.log`, `restore-container.log`,
+`production-after-failed-restore-check.json` und die Sicherheits-/Prüfsummenbelege.
+Diese Dateien enthalten gegebenenfalls vertraulichen Kontext und gehören nicht
+in Git oder den Chat. In diesem Lauf wurde das API-Ergebnis unter
+`$grafana_bundle/restore-api-check.json` statt im Restore-Verzeichnis abgelegt;
+der Prozess endete vor einer erfolgreichen Ergebnis-JSON.
+
+### Nachtrag: gezielte Ursachenanalyse der Berechtigungsabweichung
+
+Am **01.12.2026** wurde ausschließlich die Diagnose freigegeben, einschließlich
+erneuter Nutzung des isolierten API-Testclients. Vorhandenes Archiv und laufende
+Restore-Instanz wurden weiterverwendet; kein neues Backup und kein Überschreiben
+der bisherigen Belege. Neue Belege liegen separat unter:
+
+```text
+~/.config/kubernetes-ai-iac/backups/grafana/phase1-permission-diagnosis-20261201T200009+0100/
+```
+
+**Konkrete Ursache:** `restore_check.py` vergleicht die beiden JSON-Arrays mit
+`assert actual_permissions == baseline_permissions`. Python verlangt dabei
+identische Positionen. Grafana liefert dieselben vollständigen Einträge jedoch
+in wechselnder Reihenfolge, selbst bei unmittelbar aufeinanderfolgenden GETs
+derselben Instanz. Keine Feldwertabweichung der jeweils zugehörigen Einträge
+wurde festgestellt. Der bestehende Test wurde dafür **nicht verändert oder
+erneut als erfolgreich ausgeführt**.
+
+Die ursprüngliche Assertion protokollierte keine UID; auch die damaligen
+Grafana-Request-Logs enthalten den betreffenden Permissions-Pfad nicht.
+**Welche UID den ersten Lauf tatsächlich abbrach, lässt sich rückwirkend nicht
+belegen.** Insbesondere darf aus der ersten UID der Inventarliste nicht auf die
+erste fehlgeschlagene Schleifeniteration geschlossen werden. Der Fehler wurde
+jetzt mit konkreter UID reproduziert: **`6be0s85Mk` – Grafana Overview**.
+
+| Feldgruppe | Produktion gegenüber Restore, Dashboard `6be0s85Mk` |
+| --- | --- |
+| Array-Reihenfolge | Erfasste Produktion: `[Viewer, Editor]`; Restore: `[Editor, Viewer]`. Acht weitere Restore-GETs: siebenmal `[Editor, Viewer]`, einmal `[Viewer, Editor]`. |
+| Effektive Rechte | In jeder Antwort genau einmal `Viewer`, `permission=1`, `permissionName=View` und einmal `Editor`, `permission=2`, `permissionName=Edit`. |
+| Identifikatoren | `uid=6be0s85Mk`, `dashboardId=645015974973440`, `userId=0`, `teamId=0`, leere `userUid`/`teamUid`: identisch. |
+| Zeit-Metadaten | `created` und `updated` jeweils `2026-11-27T15:54:59Z`: identisch, keine hier festgestellte dynamische Zeitstempelabweichung. |
+| Sonstige Felder | Sämtliche übrigen Felder einschließlich `inherited`, `isFolder`, Titel, URL sowie Benutzer-/Team-Metadaten identisch. |
+
+Der feldweise Vergleich umfasst **alle 22 Felder jedes Eintrags**. Die Diagnose
+ordnet Einträge eindeutig nach `uid`, `role`, `userId`, `userUid`, `teamId`,
+`teamUid`, `inherited` und `isFolder` zu; doppelte Zuordnungsschlüssel werden
+nicht still zusammengefasst. Zusätzlich werden vollständige JSON-Datensätze als
+Multimenge einschließlich Duplikat-Anzahl verglichen. Kein Feld, Zeitstempel,
+Identifikator oder Berechtigungswert wird ausgelassen. Das ist eine Diagnose
+der Differenz, keine abgeschwächte Freigabeprüfung.
+
+| Erfasster Vergleich | Dashboards mit unterschiedlicher Array-Reihenfolge | Unterschiedliche vollständige Datensätze / Feldwerte |
+| --- | --- | --- |
+| Ursprüngliche Inventur → Restore | 8 von 25 | 0 |
+| Aktuelle Produktion → Restore | 4 von 25 | 0 |
+| Zwei Restore-GET-Serien | 8 von 25 | 0 |
+| Zwei Produktions-GET-Serien | 4 von 25 | 0 |
+
+In der aktuellen Produktions-/Restore-Serie waren die vier UIDs `6be0s85Mk`,
+`a164a7f0339f99e89cea5cb47e9be617`, `7d57716318ee0dddbac5a7f451fb7753` und
+`3e97d1d02672cdd0861f4c97c64f89b2` betroffen. Diese wechselnde Auswahl ist kein
+Hinweis auf abweichende Rechte genau dieser Dashboards: In sämtlichen Serien
+bleiben die 50 vollständigen Einträge über alle 25 Dashboards identisch.
+
+**SQLite-Nachweise:** Die Datenbank wurde aus dem vorhandenen Archiv in ein
+neues Diagnoseverzeichnis extrahiert, ohne Archiv oder ursprüngliche Restore-
+Kopie zu verändern. Snapshot- und Restore-Datenbank wurden auf dem Host mit
+`mode=ro` geöffnet. Für die produktive Datenbank wurde der erneut freigegebene
+API-Client verwendet: UID/GID 472, nur der bekannte Produktions-Datenpfad als
+read-only Bind-Mount, netzloser Restore-Namespace, read-only Root, keine
+Capabilities, Devices, Ports oder Docker-Socket. Sicherheitseinstellungen wurden
+vor Start per `docker inspect` geprüft. Alle Verbindungen verwendeten zusätzlich
+`PRAGMA query_only=ON` und eine lesende Transaktion; nur `SELECT` und Schema-
+PRAGMAs, danach Rollback/Close.
+
+| Tabelle / Datenbereich | Zeilen | Produktion = Snapshot = Restore |
+| --- | --- | --- |
+| `dashboard_acl` | 2 | Alle Spalten identisch, einschließlich ID, Rollen, Rechten und Zeitstempeln. |
+| `permission` | 848 | Alle Spalten identisch. |
+| `role` | 135 | Alle Spalten identisch. |
+| `builtin_role` / `org_user` | 7 / 1 | Alle Spalten identisch. |
+| `team_role`, `user_role`, `team`, `team_member` | Je 0 | Identisch. |
+| `dashboard`, `dashboard_provisioning` | Je 0 | Identisch; die aktuellen Dashboard-Ressourcen liegen im Unified Storage und in der gesicherten Dateiprovisionierung. |
+| `resource_migration_log` | 57 | Alle Spalten identisch. |
+| `resource` | 33 | SHA-256 jeder vollständigen Zeile über sämtliche Spalten identisch, einschließlich binärer Werte und Versionen. |
+
+Für die konkret reproduzierte UID findet sich in `resource` exakt der Datensatz
+mit `group=dashboard.grafana.app`, `resource=dashboards`, `namespace=default`,
+`name=6be0s85Mk`, GUID `9dc553f5-f0a4-48b5-9106-9b8e13238dcd` und
+`resource_version=1795802155990983`. Die GUID verbindet diesen Datensatz mit dem
+in allen drei Datenbanken identischen vollständigen Zeilen-Hash. Insgesamt
+enthält dieser Bereich genau 25 Dashboard-Ressourcen. Die gezielte lesende Abfrage:
+
+```sql
+SELECT guid, resource_version, "group", resource, namespace, name, action
+FROM resource WHERE name = '6be0s85Mk';
+```
+
+Die zwei SQL-ACL-Zeilen lauten in allen drei Datenbanken:
+
+```text
+id  org_id  dashboard_id  user_id  team_id  permission  role    created     updated
+1   -1      -1            NULL     NULL     1           Viewer  2017-06-20  2017-06-20
+2   -1      -1            NULL     NULL     2           Editor  2017-06-20  2017-06-20
+```
+
+**Startverlauf der isolierten Instanz, MEZ:**
+
+- 19:49:05: Hauptmigrationen abgeschlossen, `performed=0`, `skipped=728`.
+- 19:49:05.606–.607: `accesscontrol.service` startet und beendet die Routine
+  `migration to remove deprecated permissions`. Die oben vollständig verglichenen
+  Berechtigungs-/Rollenzeilen sind danach unverändert; ein Routine-Aufruf allein
+  belegt keine tatsächlich gelöschten oder neu gesetzten Rechte.
+- 19:49:06: Secret-, Resource- und Unified-Storage-Migrationen jeweils
+  `performed=0`, `skipped=37/57/5`.
+- 19:49:07.582–.591: Dashboard-Dateiprovisionierung gestartet und beendet.
+  Die vollständigen Resource-Zeilen einschließlich Versionen sind gegenüber
+  Snapshot und Produktion unverändert; keine bleibende Neuanlage oder Änderung
+  dieser Datensätze festgestellt.
+
+Es handelt sich um Vorher-/Nachher-Vergleiche und Startlogs, nicht um ein
+lückenloses SQL-Write-Audit. Grafana schreibt im normalen Betrieb beispielsweise
+Login-/Session-Daten in der Testkopie. Aus den Nachweisen folgt, dass **keine
+bleibende Änderung der verglichenen Berechtigungen oder Ressourcen festgestellt
+wurde**; eine Behauptung über jeden einzelnen internen Schreibversuch wäre
+damit nicht belegt.
+
+Die ausgeführten Diagnoseskripte und vollständigen Antworten bleiben bewusst
+privat. Zur Nachvollziehbarkeit enthalten die neuen Belege:
+
+- `diagnose.py` und `live_sql.py`: genaue GET-/SQLite-Abfolge sowie Docker-Aufrufe;
+  Zugangsdaten ausschließlich aus der vorhandenen privaten Sicherung über stdin.
+- `production-api-first.json`, `production-api-second.json`, `restore-api.json`
+  und `live-sqlite-and-repeat-api.json`: unveränderte API-/SQL-Ergebnisse.
+- `sqlite-readonly.json`, `snapshot-resource-row-hashes.json` und
+  `restore-resource-row-hashes.json`: Datensätze beziehungsweise vollständige
+  Zeilen-Hashes; `snapshot-grafana.db` ist nur eine neue diagnostische Extraktion.
+  `target-resource-records.json` mit separater Prüfsumme dokumentiert die gezielte
+  Resource-Zuordnung zusätzlich zum ursprünglichen Belegmanifest.
+- `startup-permission-provisioning-log.json` und `restore-full-log.txt`:
+  strukturierte Startnachweise und unveränderte Containerlogs.
+- `conclusion.json`: feldweise Zuordnung und unveränderte vollständige Datensätze;
+  `client-security.json` / `live-client-security.json`: tatsächliche Sandbox.
+- `safety-final.json` / `evidence-sha256.json`: restriktive lokale Rechte,
+  Prüfsummen, unveränderte Produktions-Pod-/Container-IDs und Neustartzähler.
+
+Die tatsächlich ausgeführten Aufrufe waren:
+
+```sh
+umask 077
+grafana_diagnosis="$HOME/.config/kubernetes-ai-iac/backups/grafana/phase1-permission-diagnosis-20261201T200009+0100"
+python3 -B "$grafana_diagnosis/diagnose.py"
+python3 -B "$grafana_diagnosis/live_sql.py"
+```
+
+Nicht im selben Verzeichnis wiederholen: Die Skripte verweigern das Überschreiben
+vorhandener Ergebnisdateien. Ein späterer Diagnose-Lauf benötigt neue Ziele und
+erneute Freigabe. Beide temporären Client-Läufe wurden durch `--rm` vollständig
+entfernt. Backup- und Restore-Container bleiben unverändert erhalten. Archiv-
+und ursprüngliche Kontext-Prüfsummen wurden erneut bestätigt. Der produktive
+Pod und sämtliche Container-IDs/Neustartzähler blieben unverändert.
+
+**Vorschlag zum Zeitpunkt der Diagnose:** Keine Berechtigungsänderung und keine
+Datenbankreparatur erforderlich. Für eine spätere vollständige Restore-Abnahme
+den Vergleich nach expliziter Prüfung so definieren, dass Reihenfolgeabweichungen
+separat gemeldet werden, während alle vollständigen Datensätze, ihre Anzahl,
+Duplikate und sämtliche Feldwerte weiterhin exakt übereinstimmen müssen.
+Keine Felder ignorieren, keine Rechtewerte tolerieren und keine Principals
+zusammenfassen. Diese Ursachenanalyse allein änderte den Test nicht und markierte
+Phase 1 **nicht** nachträglich als bestanden. Die danach freigegebene Korrektur
+und echte Wiederholung sind im folgenden Abschnitt dokumentiert.
+
+### Abschluss: Phase 1 vollständig bestanden
+
+Am **01.12.2026, 20:32 Uhr MEZ** wurde die ausdrücklich freigegebene vollständige
+Wiederholung erfolgreich beendet. Verwendet wurden das unveränderte bestehende
+Produktionsbackup und die bereits laufende isolierte Restore-Instanz; keine neue
+Produktionsdatenbank-Sicherung und kein Neuaufbau der Testinstanz.
+
+In `ops/grafana/restore_check.py` wurde ausschließlich die fehlerhafte
+Berechtigungsvergleichslogik geändert: Dashboard- und Ordnerberechtigungen
+werden als Multimenge vollständig serialisierter JSON-Einträge mit `Counter`
+verglichen. Nur die äußere Eintragsreihenfolge und die bedeutungslose
+Objektschlüssel-Reihenfolge sind irrelevant. Sämtliche Feldwerte, fehlende
+gegenüber vorhandenen Feldern, Anzahlen und Duplikate bleiben maßgeblich;
+auch innere Array-Reihenfolgen bleiben unverändert relevant. Bei einer echten
+Abweichung nennt die Assertion zusätzlich die Dashboard-/Ordner-UID.
+Alle übrigen Abnahmekriterien blieben unverändert.
+
+Die automatisierten Tests führen genau die im API-Client enthaltene Funktion
+aus, ohne dessen Login-/Netzwerkcode zu starten:
+
+```sh
+python3 -B -m unittest discover -s ops/grafana -p 'test_*.py' -v
+```
+
+**9 Tests bestanden, 0 Fehler:** andere Eintrags-/Objektschlüssel-Reihenfolge,
+veränderte Rechte, fehlende/zusätzliche Einträge, alle Metadaten-/Identifikator-
+Felder, fehlendes Feld gegenüber `null`, veränderte Duplikatanzahlen auch bei
+gleicher Gesamtlänge, identische Duplikate, innere Array-Reihenfolgen sowie leere
+Listen und unveränderte Eingabedaten.
+
+Die neuen Belege liegen getrennt von Backup und Fehlerdiagnose unter:
+
+```text
+~/.config/kubernetes-ai-iac/backups/grafana/phase1-final-acceptance-20261201T202952+0100/
+```
+
+Der erneute vollständige API-Test:
+
+```sh
+umask 077
+grafana_bundle="$HOME/.config/kubernetes-ai-iac/backups/grafana/phase1-20261201-approved"
+grafana_acceptance="$HOME/.config/kubernetes-ai-iac/backups/grafana/phase1-final-acceptance-20261201T202952+0100"
+python3 -B ops/grafana/restore_check.py --bundle "$grafana_bundle" \
+  --container grafana-restore-phase1 --approved-isolated-test \
+  > "$grafana_acceptance/restore-api-check.json" \
+  2> "$grafana_acceptance/restore-api-check.log"
+```
+
+Diese Befehle sind Laufnachweise; nicht erneut auf vorhandene Ergebnisdateien
+anwenden. Die Restore-Instanz wurde nach erfolgreicher Prüfung entfernt.
+
+| Abschließende Prüfung | Ergebnis |
+| --- | --- |
+| Bestehender Login | Basic-Auth und normaler Login mit Session-Cookie; `/api/user` anschließend ohne Basic-Auth erfolgreich. Keine Zugangsdaten geändert. |
+| Dashboardmodelle | 25 identische UID-Mengen und Modelle. Ein zusätzlicher isolierter GET-Test bestätigte alle vollständigen Modelle **einschließlich Versionsfeld** exakt. |
+| Berechtigungen | 50 vollständige Dashboard-Berechtigungseinträge identisch, einschließlich sämtlicher Felder und Duplikatanzahlen. |
+| Benutzer/Rollen | Genau ein bestehender Benutzer; ID, Login, E-Mail, Admin-/Disabled-Status und Organisationsrolle `Admin` unverändert. |
+| Weitere Daten | Zwei vollständig identische Datenquellen, unveränderte Organisationspräferenzen; weiterhin keine zusätzlichen Ordner oder Ordnerberechtigungen. |
+| Produktionskontrolle | 25 vollständige Dashboardmodelle einschließlich Versionen, 50 Berechtigungseinträge, Benutzer/Rolle, Datenquellen und Präferenzen gegenüber der ursprünglichen Inventur unverändert. |
+| Produktionskonfiguration | Pod-/Deployment-Spezifikation, ConfigMap-Inhalte, Admin-Secret, INI-Dateien, Environment, Startargumente, Image-/Volume-Zuordnung unverändert. |
+| Produktions-Pod | UID `f475c173-30e0-4b03-beab-adcb19514add` und sämtliche Container-IDs unverändert. Alle drei Container Ready, weiterhin jeweils drei Neustarts. |
+| Prometheus | Gleiche 13 Scrape-Endpunkte, **13/13 UP**, vor und nach Bereinigung bestätigt. |
+| Sicherung | Sämtliche **28 Dateien** des ursprünglichen Backup-Verzeichnisses bitgleich erhalten; Archiv-/Kontext-Prüfsummen gültig. Auch ursprünglicher Fehlerbericht und Diagnosebelege erhalten. Verzeichnisse `0700`, Sicherungs-/Abnahme-Dateien `0600`. |
+| Bereinigung | Restore kontrolliert beendet, Exit-Code 0, kein OOM. Ausschließlich die anhand gespeicherter IDs geprüften Backup-/Restore-Container entfernt; API-Clients bereits durch `--rm` entfernt. Andere Docker-Container unverändert, lokale Wiederherstellungskopie und alle Sicherungsdateien erhalten. |
+
+`phase1-acceptance.json` im **neuen Abnahmeverzeichnis** dokumentiert
+`phase1=completed`. `production-verification.json`,
+`production-after-cleanup.json`, `dashboard-model-versions.json`, die
+Sicherheitsbelege, `cleanup-result.json`, Shutdown-Logs und
+`evidence-sha256-final.json` liefern die Detailnachweise. Das ursprüngliche
+Inventarmanifest und der fehlgeschlagene erste Abnahmebericht bleiben als
+historische Belege unverändert; ihre damaligen Statuswerte werden nicht
+überschrieben.
+
+Die abschließende Prüfsummenprüfung erkannte im ersten neuen Belegmanifest
+`evidence-sha256.json` einen versehentlich aufgenommenen Hash seiner eigenen,
+beim Erstellen noch leeren Datei. Nur dieser Selbstverweis war ungültig; alle
+übrigen Dateien waren unverändert. Das zusätzliche, vollständig geprüfte
+`evidence-sha256-final.json` schließt sich selbst ausdrücklich aus und erfasst
+auch das erhaltene ursprüngliche Manifest sowie `checksum-manifest-note.json`.
+Keine Sicherungsdatei wurde dafür überschrieben oder repariert.
+
+Die früheren isolierten Provisionierungsfehler betrafen fehlende Unterordner
+`/etc/grafana/provisioning/plugins` und `.../alerting`. Für diese Konfiguration
+sind keine entsprechenden Provisionierungsdateien gesichert; Dashboard- und
+Datenquellen-Provisionierung waren erfolgreich. Hinzu kommen absichtlich
+blockierte externe Update-Checks der netzlosen Testinstanz. Diese Logs bleiben
+transparent erhalten; es wurden keine Verzeichnisse oder Konfigurationen zur
+Unterdrückung der Meldungen geändert. Die Abnahme bestätigt die oben genannten
+Daten und Funktionen, keine externen Plugin-/Datenquellenverbindungen aus dem
+isolierten Container.
+
+### Rechte, Wiederanlauf und verbleibende Einschränkungen
+
+Lokale Verzeichnisse verwenden `0700`, Sicherungsdateien `0600`; erforderliche
+Plugin-Ausführungsrechte werden ausschließlich für den Eigentümer als `0700`
+wiederhergestellt. Die Skripte verweigern Backup-/Restore-Ziele im Checkout.
+Ignore-Regeln ergänzen diesen Schutz. Prüfsummen erkennen Beschädigungen,
+ersetzen aber keine Zugriffskontrolle oder Verschlüsselung des Host-Datenträgers.
+
+Bei einer späteren produktiven Migration müssen Eigentümer/Gruppen wieder
+UID/GID 472 erhalten; die isolierte Host-Kopie verwendet bewusst den normalen
+Host-Benutzer und ist kein direkt produktiv einzuhängender PVC. Backup,
+Konfiguration und Verschlüsselungsschlüssel gemeinsam erhalten; ein
+Schlüsselwechsel ist ein eigener, hier nicht enthaltener Vorgang.
+
+Vor einem produktiven Wiederanlauf müssen Snapshot- und Konfigurationsprüfungen,
+isolierter API-Vergleich und Bedienerfreigabe vorliegen. Die bestehende
+emptyDir-Instanz bleibt bis dahin maßgeblich und unverändert. Kein PVC, keine
+Helm-Änderung, keine Cloudflare-Ressource und kein Terraform-Apply gehören zu
+dieser Phase.
+
+Die ursprüngliche Sicherung verwendet ausschließlich Verzeichnisse `0700` und
+Dateien `0600`; dies wurde nach dem Test erneut geprüft. Die isolierte Instanz
+kann in ihrer Arbeitskopie eigene Laufzeitdateien anlegen; deren übergeordnetes
+Host-Verzeichnis bleibt `0700`. Es gibt keine Offsite-Kopie und keine zusätzliche
+Backup-Verschlüsselung: Ein Ausfall desselben Hosts/Datenträgers bleibt ein Risiko.
+Die produktive Instanz verwendet weiterhin `emptyDir`; das lokale Backup allein
+verhindert keinen Verlust bei Pod-Ersetzung. Der Test prüft dieselbe Version,
+keinen Grafana-Versionswechsel.
+
+**Phase 1 abgeschlossen.** Die folgenden Veröffentlichungs-/Speicherphasen
+benötigen einen eigenen Auftrag und eine Freigabe. Keine PVC-Bereitstellung,
+Helm-/Cloudflare-Änderung, Terraform-Anwendung, Commit, Push oder Merge durchgeführt.
+
+## Grafana-Veröffentlichung: Phase 2 persistenter Speicher
+
+Stand **01.12.2026, nach freigegebenem Apply um 22:51 Uhr MEZ**: **Phase 2
+abgeschlossen.** Der geschützte PVC aus
+[`apps/grafana-persistence.tf`](../apps/grafana-persistence.tf) wurde auf
+`feature/grafana-publication` mit genau einer Ressourcenerstellung bereitgestellt
+und geprüft. Status **Pending**, Ursache durch das Controller-Event
+`WaitForFirstConsumer` nachgewiesen; kein Consumer und noch kein PV.
+Grafana verwendet weiterhin sein bestehendes `emptyDir`; die Anbindung und
+Datenmigration gehören in eine separat freizugebende spätere Phase.
+
+| Einstellung | Bereitgestellte Konfiguration |
+| --- | --- |
+| Terraform-Ressource | `kubernetes_persistent_volume_claim_v1.grafana_data` |
+| Kubernetes-Name / Namespace | `grafana-data` / `monitoring` |
+| Kapazitätsanforderung | `10Gi` |
+| Access Mode | `ReadWriteOnce` |
+| StorageClass | `standard` |
+| Terraform-Lifecycle | `prevent_destroy = true` |
+| Bindungsverhalten des Providers | `wait_until_bound = false` |
+
+Der Namespace wird über die bereits bestehende Terraform-Ressource referenziert.
+Der PVC ist unabhängig von der vorhandenen Helm-Release definiert; kein
+`existingClaim`, Volume-Mount oder Helm-Wert wurde geändert.
+
+### StorageClass und erwarteter Pending-Zustand
+
+Die vorhandene StorageClass wurde lesend mit
+`kubectl --kubeconfig=cluster/kubeconfig get storageclass standard -o json`
+geprüft:
+
+- Provisioner: `rancher.io/local-path`.
+- Reclaim Policy: **`Delete`**.
+- Volume Binding Mode: **`WaitForFirstConsumer`**.
+
+`WaitForFirstConsumer` verschiebt Provisionierung und Bindung bis ein passender
+Consumer-Pod eingeplant wird. Weil diese Phase noch keinen Consumer definiert,
+bleibt der nun angelegte PVC regulär **Pending**; der konkrete Controller-
+Nachweis ist unten dokumentiert. `wait_until_bound = false` lässt Terraform die erfolgreiche Erstellung
+des PVC bestätigen, ohne auf einen hier noch nicht vorgesehenen Pod zu warten.
+Es wird kein Test-Pod angelegt, um eine Bindung zu erzwingen. Siehe
+[Kubernetes: StorageClass-Bindungsverhalten](https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode).
+
+### Vollständige Terraform-Pläne vor Bereitstellung
+
+Terraform **1.17.2**, bestehende Provider-Locks unverändert. `terraform fmt` wurde
+für die neue Datei ausgeführt; `fmt -check` und `validate` bestanden für alle
+drei Roots mit **0 Fehlern und 0 Warnungen**. Die Cloudflare-Umgebung wurde aus
+der vorhandenen lokalen Datei mit Modus `0600` jeweils in derselben Shell wie
+Terraform geladen; keine Variablenwerte ausgegeben.
+
+| Root | Add | Change | Destroy | Terraform-Plan-Exit-Code |
+| --- | ---: | ---: | ---: | ---: |
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | **1** | 0 | 0 | 2 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Einzige geplante Aktion:
+`kubernetes_persistent_volume_claim_v1.grafana_data`: **create**.
+Name, Namespace, Größe, Access Mode, StorageClass und `wait_until_bound` wurden
+zusätzlich im gespeicherten Plan-JSON geprüft. Keine Output-Änderungen und keine
+geplante Änderung an bestehenden Ressourcen, insbesondere an Helm, Cloudflare
+oder den AI-Anwendungen/NetworkPolicies.
+
+**Refresh-Nachweis:** Das unveränderte Plan-JSON enthält in `resource_drift`
+reine Normalisierungen von `null` auf leere Maps/Listen:
+
+- `cluster/`, `kind_cluster.lab`: `runtime_config`, `feature_gates`,
+  `containerd_config_patches`, Node-Labels/`kubeadm_config_patches` und `dns_search`.
+- `ai/`, beide AI-NetworkPolicies: leere Metadata-Labels/-Annotations; bei Ollama
+  zusätzlich leere `match_labels` eines bereits vorhandenen Pod-Selektors.
+
+Für diese Ressourcen plant Terraform **keine Änderung**. Der zusätzliche,
+strengere Prüf-Wrapper meldete deshalb `matches_expected_plan=false` für
+`cluster/` und `ai/`, obwohl die Terraform-Pläne selbst mit Exit-Code 0 endeten
+und die erwarteten Aktionszahlen erfüllt sind. Dieser Rohdaten-Befund bleibt
+transparent erhalten; keine State-Bereinigung, kein Refresh-Apply und keine
+Konfigurationsänderung zur Unterdrückung dieser Meldungen.
+
+Private Plan-Belege, Logs und JSON-Dateien liegen außerhalb des Checkouts unter:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-persistence-20261201T211131+0100/
+```
+
+`phase2-verification.json` enthält die zusammengefasste Prüfung,
+`read-refresh-differences.json` die genauen Null-/Leerwert-Abweichungen.
+Pläne und JSON können vertrauliche Bestandsdaten enthalten: Verzeichnis `0700`,
+Dateien `0600`; nicht ausgeben, committen oder in einen PR hochladen.
+
+Für einen späteren **neuen** Plan-Lauf vom Repository-Root:
+
+```sh
+umask 077
+set +x
+source "$HOME/.config/kubernetes-ai-iac/cloudflare.env"
+export TF_LOG=OFF
+mkdir -p "$HOME/.config/kubernetes-ai-iac/plans"
+grafana_plan_dir="$(mktemp -d "$HOME/.config/kubernetes-ai-iac/plans/grafana-persistence-XXXXXXXX")"
+for terraform_root in cluster apps ai; do
+  terraform -chdir="$terraform_root" fmt -check || exit 1
+  terraform -chdir="$terraform_root" validate || exit 1
+  if terraform -chdir="$terraform_root" plan -input=false -detailed-exitcode \
+      -out="$grafana_plan_dir/$terraform_root.tfplan" \
+      > "$grafana_plan_dir/$terraform_root-plan.log" 2>&1; then
+    terraform_plan_status=0
+  else
+    terraform_plan_status=$?
+  fi
+  case "$terraform_plan_status" in 0|2) ;; *) exit "$terraform_plan_status" ;; esac
+  terraform -chdir="$terraform_root" show -json \
+    "$grafana_plan_dir/$terraform_root.tfplan" \
+    > "$grafana_plan_dir/$terraform_root-plan.json" || exit 1
+done
+```
+
+Die Befehle verwenden vollständige Plans ohne `-target` oder deaktivierten
+Refresh. Vor einer späteren Freigabe den neuen Plan erneut prüfen; gespeicherte
+Pläne gelten nicht unbegrenzt als aktuell.
+
+### Freigegebenes Apply und abschließende Abnahme
+
+Nach ausdrücklicher Freigabe wurden Git-Status, Branch, Konfigurations-
+Prüfsummen, bestehende Sicherungen und der produktive Monitoring-Zustand erneut
+geprüft. Ein **frischer vollständiger apps-Plan** ersetzte den älteren Plan als
+Ausführungsgrundlage: genau **1 Add / 0 Change / 0 Destroy**, ausschließlich
+`kubernetes_persistent_volume_claim_v1.grafana_data`, keine Output-Änderungen und
+kein `resource_drift` in diesem Vorplan. Name, Namespace, Kapazitätsanforderung,
+Access Mode, StorageClass und `wait_until_bound` wurden im Plan-JSON geprüft.
+
+Der gespeicherte Plan wurde nach erneutem SHA-256-/Konfigurationsabgleich genau
+einmal ausgeführt, ohne Targeting. Historischer Aufruf, nicht erneut ausführen:
+
+```sh
+umask 077
+set +x
+source "$HOME/.config/kubernetes-ai-iac/cloudflare.env"
+export TF_LOG=OFF
+grafana_apply_dir="$HOME/.config/kubernetes-ai-iac/plans/grafana-persistence-apply-20261201T224924+0100"
+terraform -chdir=apps apply -input=false -no-color \
+  "$grafana_apply_dir/apps-before.tfplan"
+```
+
+Terraform meldete Exit-Code **0** und **1 added, 0 changed, 0 destroyed**.
+Die SHA-256 des tatsächlich verwendeten Plans, genaue Argumentliste und
+Ausgabe stehen privat in `apps-before-summary.json`, `apply-command.json`,
+`apply-result.json` und `apps-apply.log` im genannten Verzeichnis.
+
+| PVC-Prüfung | Tatsächlicher Wert |
+| --- | --- |
+| Name / Namespace | `grafana-data` / `monitoring` |
+| UID | `1705a0c1-7cc3-4138-a1b3-8cd0a51107d4` |
+| Angeforderte Kapazität | **10Gi**; noch keine gebundene PV-Kapazität, da noch kein PV provisioniert ist. |
+| StorageClass / Access Mode | `standard` / `ReadWriteOnce` |
+| Status | **Pending** |
+| Nachgewiesene Ursache | Normal-Event **`WaitForFirstConsumer`** vom `persistentvolume-controller`, zur konkreten PVC-UID: `waiting for first consumer to be created before binding`. |
+| Zusätzliche Prüfungen | StorageClass weiterhin `WaitForFirstConsumer` und `Delete`; keine Warnungs-Events, kein Consumer-Pod, kein ausgewählter Node und kein gebundenes Volume. |
+
+Lesende Abnahmekommandos:
+
+```sh
+kubectl --kubeconfig=cluster/kubeconfig -n monitoring get pvc grafana-data -o yaml
+kubectl --kubeconfig=cluster/kubeconfig get storageclass standard -o yaml
+kubectl --kubeconfig=cluster/kubeconfig -n monitoring get events \
+  --field-selector involvedObject.uid=1705a0c1-7cc3-4138-a1b3-8cd0a51107d4
+```
+
+Anschließend wurden **vollständige neue Drift-Pläne aller drei Roots** ohne
+Targeting oder deaktivierten Refresh erstellt und gespeichert:
+
+| Root | Add | Change | Destroy | Terraform-Plan-Exit-Code |
+| --- | ---: | ---: | ---: | ---: |
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 0 | 0 | 0 | 0 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Keine geplanten Infrastruktur- oder Output-Änderungen. Die bereits dokumentierten
+Null-/Leerwert-Normalisierungen bei kind und AI-NetworkPolicies bleiben im JSON
+sichtbar. Neu beim ersten PVC-Read: `metadata.labels`, `metadata.annotations` und
+`spec.resources.limits` wechseln ausschließlich von `null` zu `{}`. Name,
+Namespace, StorageClass, Access Mode und `10Gi` bleiben unverändert; die geplante
+Ressourcenaktion ist **no-op**.
+
+Der ergänzende Prüf-Wrapper markierte deshalb nur den apps-Nachplan mit
+`matches_expected=false`: Sein Rohdriftfilter enthielt den neuen PVC noch nicht.
+Terraform selbst beendete diesen Plan mit Exit-Code 0 und ohne geplante Aktion.
+Die drei konkreten Normalisierungen wurden zusätzlich feldweise geprüft.
+Rohdaten und Wrapper-Ergebnis bleiben unverändert erhalten; kein weiterer Apply,
+kein Refresh-Apply und keine Konfigurationsänderung zur Unterdrückung des Befunds.
+
+**Produktionsabnahme:** Grafana 13.3.2 meldet Datenbank `ok`, weiterhin 25
+Dashboards. Pod-UID `f475c173-30e0-4b03-beab-adcb19514add`, sämtliche Container-IDs,
+Deployment-Spezifikation und jeweils drei Neustarts pro Grafana-/Sidecar-
+Container sind unverändert; alle drei Container Ready. Alle **fünf Monitoring-
+Pods Ready**, dieselben **13/13 Prometheus-Targets UP** vor und nach Apply.
+Es wurde kein Consumer-Pod angelegt und keine Datenmigration durchgeführt.
+
+Alle **686 bereits vorhandenen Dateien** unter dem lokalen Grafana-Backup-
+Verzeichnis sind bitgleich erhalten, einschließlich der 28 Dateien des
+ursprünglichen Produktionsbackup-Bundles. Die Konfigurationsdateien und
+Provider-Locks aller Roots sind gegenüber dem Vorzustand unverändert.
+`phase2-acceptance.json`, `pvc-verification.json`, PVC-/Event-Snapshots,
+`monitoring-before.json`, `monitoring-after.json` und die drei
+`*-after-summary.json` im privaten Apply-Verzeichnis liefern die Detailbelege.
+Verzeichnis `0700`, Dateien `0600`; keine Pläne, States, Secrets oder Backups in Git.
+
+### Erhalt des Bestands und verbleibende Risiken
+
+Die **28 ursprünglichen Backup-Dateien** sind nach SHA-256 unverändert erhalten.
+Auch die getesteten Phase-1-Skripte blieben unverändert. Die Grafana-Deployment-
+Spezifikation, Pod-UID `f475c173-30e0-4b03-beab-adcb19514add` und sämtliche
+Container-IDs sind unverändert; alle drei Container Ready und weiterhin jeweils
+drei Neustarts. Im Namespace `monitoring` existiert jetzt ausschließlich der neue
+PVC `grafana-data`; Grafana verwendet ihn noch nicht.
+
+- Grafana nutzt noch `emptyDir`: Der noch nicht angebundene PVC schützt die laufenden
+  Daten noch nicht vor einem Pod-Verlust. Kein Pod wurde neu gestartet und keine
+  Datenmigration durchgeführt.
+- `prevent_destroy` schützt Terraform vor Löschen/Ersetzen bei vorhandener
+  Lifecycle-Konfiguration. Es verhindert weder ein manuelles Kubernetes-Delete
+  noch Clusterverlust; beim Entfernen des Ressourcenblocks entfällt dieser
+  Schutz. Siehe [Terraform-Lifecycle](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#prevent_destroy).
+- Die bestehende Reclaim Policy `Delete` kann bei späterer PVC-Löschung das
+  zugehörige lokale Volume und seine Daten entfernen. Sie wurde nicht geändert.
+  Siehe [Kubernetes: Reclaim Policy](https://kubernetes.io/docs/concepts/storage/storage-classes/#reclaim-policy).
+- Der lokale kind-Speicher bleibt an Node/Host gebunden und ersetzt keine
+  externe Sicherung. Der Local Path Provisioner setzt die angeforderte Größe
+  derzeit nicht als harte Kapazitätsgrenze durch; `10Gi` garantiert daher keine
+  isolierte Platzreserve. Siehe [Local Path Provisioner: Einschränkungen](https://github.com/rancher/local-path-provisioner#cons).
+
+**Phase 2 abgeschlossen: geschützter PVC bereitgestellt und abgenommen.**
+Ausschließlich das freigegebene apps-Apply zur PVC-Erstellung ausgeführt. Keine
+Helm-Änderung, Migration, Pod-Neustarts oder Cloudflare-Änderung. Keine Commits,
+Pushes oder Merges; `labs/kunde-a/` bleibt unangetastet.
+
+## Grafana-Veröffentlichung: Phase 3 TLS und privater Ingress
+
+Stand **02.12.2026, nach erfolgreicher privater HTTPS-Abnahme um 00:23 Uhr MEZ**:
+**Phase 3 vollständig abgeschlossen.** Auf
+`feature/grafana-publication` ist **Schritt 1 bereitgestellt und technisch
+erfolgreich abgenommen**: Staging-Issuer und Certificate Ready=True, DNS-01
+erfolgreich, TLS-Secret vorhanden und temporärer TXT-Eintrag vollständig entfernt.
+[`apps/grafana-https.tf`](../apps/grafana-https.tf) folgt dem vorhandenen
+Open-WebUI-Muster für DNS-01 und namespace-lokale Issuer. **Auch Schritt 2 ist
+bereitgestellt und erfolgreich geprüft:** Production-Issuer und Production-
+Certificate Ready=True, vertrauenswürdige Zertifikatskette und vollständige DNS-
+Bereinigung nachgewiesen. **Auch Schritt 3 ist bereitgestellt und abgenommen:**
+privater Grafana-HTTPS-Ingress mit vollständiger TLS-/Hostname-Prüfung,
+`database=ok` und bestätigter öffentlicher Abschirmung einschließlich abweichender
+Host-Header. Es gibt keine Cloudflare-/DNS-/Tunnel-Änderung und keine Stufenvariable,
+die Zertifikat und Ingress zusammen aktivieren könnte.
+
+### Drei getrennte Bereitstellungsschritte
+
+| Schritt | Ressourcen und Ziel | Voraussetzung / erwarteter eigener Plan |
+| --- | --- | --- |
+| **1 – bereitgestellt und geprüft** | `monitoring/grafana-dns01-token`, Issuer `grafana-letsencrypt-staging`, Certificate `grafana-staging` für ausschließlich `grafana.motion1.de`; TLS-Secret `grafana-staging-tls`, ACME-Konto-Secret `grafana-staging-account`. | Frischer vollständiger Plan mit **3 Add / 0 Change / 0 Destroy** separat freigegeben und angewendet; Issuer/Certificate Ready=True, DNS-01 und Bereinigung erfolgreich. |
+| **2 – bereitgestellt und geprüft** | Namespace-lokaler Issuer `grafana-letsencrypt-production` am Let's-Encrypt-Production-Endpunkt und Certificate `grafana-production`; TLS-Secret **`grafana-production-tls`**, separates Konto-Secret `grafana-production-account`. Der vorhandene Grafana-DNS-01-Secret wird weiterverwendet. | Frischer vollständiger Plan **2 Add / 0 Change / 0 Destroy** separat freigegeben und angewendet. Issuer/Certificate Ready=True; Kette, Hostname, Gültigkeit und DNS-Bereinigung erfolgreich geprüft. Kein Ingress. |
+| **3 – bereitgestellt und abgenommen** | Privater `monitoring/grafana-https`-Ingress: Host `grafana.motion1.de`, Klasse `traefik`, ausschließlich `websecure`, `router.tls=true`, Produktions-TLS-Secret, Pfad `/` mit `Prefix` zum bestehenden `monitoring-grafana`-ClusterIP-Service auf **Port 80**. | Frischer vollständiger Plan **1 Add / 0 Change / 0 Destroy** separat freigegeben und angewendet. Privates HTTPS, TLS, Routing, Monitoring und öffentliche Isolation erfolgreich geprüft; kein DNS-/Tunnel-Publishing. |
+
+Die Planzahlen beziehen sich auf Terraform-Ressourcen. ACME-Konto-/TLS-Secrets,
+CertificateRequests, Orders und Challenges erzeugt cert-manager nach dem
+jeweiligen Apply selbst. Die Staging- und Production-TLS-Secrets werden niemals
+gemeinsam verwendet. Ein Staging-Zertifikat ist kein öffentlich vertrauenswürdiger
+Production-Zertifikatsersatz; es wird nicht an einen Ingress gebunden.
+
+Jeder Schritt benötigt einen neuen vollständigen Plan und eine eigene Freigabe.
+Die Production-Phase umfasst ausschließlich Zertifikate; der Ingress wird erst
+danach separat eingeführt. Auch der spätere private Ingress veröffentlicht noch
+keinen Cloudflare-Host. Access-Anwendung, explizite Allowlist, E-Mail-PIN und
+verpflichtende JWT-Prüfung sowie gültige Origin-TLS-Validierung müssen vor einer
+gesondert freizugebenden externen Veröffentlichung vorliegen. Der bestehende
+Grafana-Login bleibt erhalten.
+
+### Implementierter Schritt 1 und Secret-Verwaltung
+
+| Terraform-Ressource | Vollständige Konfiguration von Schritt 1 |
+| --- | --- |
+| `kubernetes_secret_v1.grafana_dns01` | Name `grafana-dns01-token`, Namespace `monitoring`, Typ `Opaque`; Schlüssel `api-token` über **`data_wo`** aus der vorhandenen `sensitive`/`ephemeral`-Variable `cloudflare_dns01_api_token`; **`data_wo_revision = 1`** für diesen neuen Secret. |
+| `kubernetes_manifest.grafana_staging_issuer` | `cert-manager.io/v1`, **Issuer**, Name `grafana-letsencrypt-staging`, Namespace `monitoring`; ACME `https://acme-staging-v02.api.letsencrypt.org/directory`, bestehende sensible Kontaktvariable `acme_email`; Konto-Secret `grafana-staging-account`; ausschließlich DNS-01/Cloudflare, Solver-Auswahl exakt `grafana.motion1.de`, Tokenreferenz `grafana-dns01-token` / `api-token`. |
+| `kubernetes_manifest.grafana_staging_certificate` | `cert-manager.io/v1`, **Certificate**, Name `grafana-staging`, Namespace `monitoring`; `dnsNames=[grafana.motion1.de]`, TLS-Secret `grafana-staging-tls`, `issuerRef.kind=Issuer`, `issuerRef.name=grafana-letsencrypt-staging`; Terraform wartet auf **Ready=True**, Create-Timeout **15 Minuten**. |
+
+Secret → Issuer → Certificate sind über ihre Referenzen abhängig. Der bestehende
+cert-manager ist ebenfalls als Abhängigkeit referenziert; seine Helm-Release
+wird nicht geändert. Alle Ressourcen verwenden den bereits verwalteten
+Namespace `monitoring`; kein ClusterIssuer, neuer Namespace oder neue RBAC.
+Ein [Issuer gilt nur innerhalb seines Namespace](https://cert-manager.io/docs/concepts/issuer/#namespaces).
+Die [Cloudflare-DNS-01-Konfiguration](https://cert-manager.io/docs/configuration/acme/dns01/cloudflare/)
+verwendet einen API-Token statt eines globalen API-Schlüssels.
+
+Die lokale Datei `~/.config/kubernetes-ai-iac/cloudflare.env` wurde mit Modus
+`0600` geprüft und jeweils in derselben Shell wie Terraform geladen. Der
+DNS-01-Token wurde ausschließlich im Prozessspeicher mit den vorhandenen Secrets
+`web/cloudflare-dns01-token` und `ai/open-webui-dns01-token` verglichen:
+**beide Werte identisch**, keine Werte ausgegeben oder in Git übernommen.
+Die neue Revision 1 ist unabhängig von den bestehenden Revisionen **web=2**
+und **ai=1**; beide bestehenden Ressourcen bleiben im Plan **no-op**. Keine
+Rotation und keine neuen Cloudflare-Zugangsdaten. Der konkrete Tokenwert und
+der Wert der ephemeren Variable fehlen auch im gespeicherten Plan-JSON.
+
+DNS-01 benötigt keinen öffentlich erreichbaren HTTP-Endpunkt und keine neue
+A-/AAAA-/CNAME-Route. Beim inzwischen freigegebenen Apply schrieb cert-manager
+vorübergehend den erforderlichen `_acme-challenge`-TXT-Eintrag und entfernte ihn
+anschließend wieder. Das ist Zertifikatsvalidierung und kein Grafana-Routing.
+Die erfolgreiche Ausstellung und Bereinigung wurden wie unten beschrieben live
+geprüft; kein permanenter DNS-Routing-Eintrag wurde angelegt.
+
+### Ursprüngliche Schritt-1-Pläne vor Bereitstellung
+
+`terraform fmt` für die neue Datei und `fmt -check` sowie `validate` für **alle
+drei Roots** bestanden mit **0 Fehlern und 0 Warnungen**. Terraform 1.17.2 und
+sämtliche Provider-Locks sind unverändert; keine neuen Provider.
+Alle Pläne wurden vollständig, mit Refresh, ohne Targeting erstellt:
+
+| Root | Add | Change | Destroy | Terraform-Plan-Exit-Code |
+| --- | ---: | ---: | ---: | ---: |
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | **3** | 0 | 0 | 2 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Die drei oben aufgeführten Ressourcen sind die **vollständige Liste sämtlicher
+geplanter Aktionen**. Keine Bestands- oder Output-Änderung, insbesondere keine
+Änderung an Monitoring-Helm-Release, Grafana-Deployment, PVC, bestehenden
+Zertifikaten/Secrets, Cloudflare-DNS oder Tunnel. Die bereits dokumentierten
+`null`→leere Maps/Listen-Normalisierungen bei kind, den beiden AI-NetworkPolicies
+und dem neuen PVC stehen weiter im JSON unter `resource_drift`; sie erzeugen
+keine geplante Infrastrukturänderung. Es wurde kein Refresh-Apply ausgeführt.
+
+**Öffentliche Erreichbarkeit:** Der bestehende Grafana-Service bleibt
+`monitoring/monitoring-grafana:80`, Typ **ClusterIP**; Traefik ebenfalls ClusterIP.
+Im Cluster existieren nur Ingress-Hosts für `lab.motion1.de` und
+`openweb.motion1.de`, kein Grafana-/Wildcard-Ingress. Der damalige vollständige
+Schritt-1-Plan enthielt keinen Grafana-Ingress, keine Grafana-DNS-Route und keine
+Production-Grafana-Zertifikatsressourcen. Der bestehende Tunnel routet weiterhin nur die
+beiden bisherigen Hosts, mit unverändertem **`http_status:404`-Catch-all** und
+aktiver Origin-TLS-Validierung. Keine zusätzlichen öffentlichen Ports und keine
+neue ungeschützte Route.
+
+Die Grafana-Deployment-/Service-Spezifikation, Pod-UID
+`f475c173-30e0-4b03-beab-adcb19514add`, Container-IDs und Neustartzähler sind
+unverändert; alle Grafana-Container Ready. PVC-UID und Spezifikation unverändert,
+weiterhin erwartungsgemäß `Pending`. Bestehende Issuer und Certificates wurden
+vor/nach Planung nach UID und vollständiger Spezifikation verglichen: identisch.
+Alle **686 bisherigen Backup-Dateien** sind nach SHA-256 unverändert erhalten.
+Zum Zeitpunkt dieser ursprünglichen Planung existierte keines der drei neuen
+Grafana-Staging-Objekte im Cluster. Die spätere Bereitstellung ist separat unten
+dokumentiert.
+
+Private Plan-Dateien, Logs und JSON-Belege liegen unter:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-tls-staging-20261201T230158+0100/
+```
+
+Verzeichnis `0700`, Dateien `0600`. `step1-verification.json` dokumentiert die
+Gesamtprüfung, `cluster-summary.json`, `apps-summary.json` und `ai-summary.json`
+die vollständigen Aktionen und Normalisierungen. Private Vollpläne können
+vertrauliche Bestandswerte enthalten; nicht ausgeben, committen oder hochladen.
+Für spätere neue Pläne dieselbe vollständige Plan-Abfolge wie in Phase 2 mit
+neuem privatem Zielverzeichnis und geladenem `cloudflare.env` verwenden.
+
+### Freigegebenes Staging-Apply und Live-Abnahme
+
+Nach ausdrücklicher Freigabe wurden Branch, Git-Status, bestehende Zertifikate,
+Monitoring-Gesundheit und DNS-Bestand erneut geprüft. Ein **frischer vollständiger
+apps-Plan** enthielt exakt die drei vorgesehenen Ressourcen: **3 Add / 0 Change /
+0 Destroy**, keine Bestands- oder Output-Änderung. Vor Ausführung wurden dessen
+SHA-256 und alle Terraform-/Variablendateien gegen die erfassten Prüfsummen
+abgeglichen. Ausschließlich dieser gespeicherte Plan wurde genau einmal
+angewendet, ohne Targeting. Terraform beendete das Apply mit **Exit-Code 0,
+3 added, 0 changed, 0 destroyed**.
+
+Historischer Aufruf, nicht erneut ausführen:
+
+```sh
+umask 077
+set +x
+source "$HOME/.config/kubernetes-ai-iac/cloudflare.env"
+export TF_LOG=OFF
+grafana_staging_apply_dir="$HOME/.config/kubernetes-ai-iac/plans/grafana-tls-staging-apply-20261201T232755+0100"
+terraform -chdir=apps apply -input=false -no-color \
+  "$grafana_staging_apply_dir/before/apps.tfplan"
+```
+
+Der DNS-01-Verlauf wurde vor Apply durch rein lesende lokale Kubernetes-Watches
+für Challenges und Orders aufgezeichnet. Dadurch bleibt die erfolgreiche
+Validierung trotz anschließender automatischer Challenge-Löschung nachvollziehbar.
+Beide lokalen Watch-Prozesse wurden danach beendet; keine zusätzlichen Pods.
+
+| Live-Prüfung | Tatsächliches Ergebnis |
+| --- | --- |
+| Staging-Issuer | `monitoring/grafana-letsencrypt-staging`: **Ready=True**, ACME-Konto registriert, ausschließlich Let's-Encrypt-Staging-Endpunkt. |
+| Certificate | `monitoring/grafana-staging`: **Ready=True**. Zugehöriger CertificateRequest Ready=True; dessen Zertifikatsdaten identisch zum TLS-Secret. |
+| DNS-01 | Challenge `grafana-staging-1-3960950398-1380748686`: Typ **DNS-01**, Staging-Issuer, Veröffentlichung beobachtet (`presented=true`), Zustand **pending → valid**. Order `grafana-staging-1-3960950398`: **valid**. |
+| TLS-Secret | **`monitoring/grafana-staging-tls`** vorhanden, Typ `kubernetes.io/tls`, Zertifikat und privater Schlüssel vorhanden. Nur die öffentliche Zertifikatskette wurde lokal gesichert; kein privater Schlüssel ausgegeben oder gespeichert. |
+| Zertifikatsaussteller | **Let's Encrypt**, CN **`(STAGING) Dastardly Durum YR1`**, Land US. Staging-Zertifikat, nicht für öffentlich vertrauenswürdiges Production-TLS. |
+| SAN | Exakt **`DNS:grafana.motion1.de`**, keine zusätzlichen Namen. |
+| Gültigkeit | **01.12.2026, 22:32:41 MEZ bis 03.02.2027, 22:32:40 MEZ**; zum Prüfzeitpunkt gültig. |
+| TXT-Bereinigung | Cloudflare-API: **0** TXT-Einträge für `_acme-challenge.grafana.motion1.de`. Beide autoritativen Nameserver `major.ns.cloudflare.com` und `maleah.ns.cloudflare.com` liefern autoritativ **0 TXT-Antworten**. Keine Challenge mehr im Namespace vorhanden. |
+| DNS-Bestand | Alle **11 ursprünglichen DNS-Einträge** nach Abschluss vollständig identisch. Keine A-/AAAA-/CNAME-Route für Grafana, keine manuelle DNS-Bereinigung. |
+
+Die bestehenden **fünf Certificates** bleiben Ready=True; UID, TLS-Secret-UID,
+Zertifikatsketten-Fingerprint, Revision und Gültigkeitszeitraum sind unverändert.
+Ihre Spezifikationen und die der bestehenden Issuer wurden ebenfalls vollständig
+verglichen: identisch, weiterhin alle Ready=True. Kein Production-Issuer,
+Production-Certificate oder Ingress für Grafana angelegt.
+
+Grafanas Pod-UID `f475c173-30e0-4b03-beab-adcb19514add`, Container-IDs und jeweils
+drei Neustarts bleiben unverändert, alle Grafana-Container Ready. Deployment und
+ClusterIP-Service unverändert, Datenbank `ok`, weiterhin **25 Dashboards**.
+Der PVC behält UID/Spezifikation und erwartetes `Pending`; kein Consumer und
+keine Migration. Alle **fünf Monitoring-Pods Ready**, unveränderte Pod-UIDs und
+dieselben **13/13 Prometheus-Targets UP** vor und nach Apply. Alle **686 bisherigen
+Backup-Dateien** sowie Terraform-Konfiguration und Provider-Locks sind unverändert.
+
+### Abschließende vollständige Drift-Pläne
+
+| Root | Add | Change | Destroy | Terraform-Plan-Exit-Code |
+| --- | ---: | ---: | ---: | ---: |
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 0 | 0 | 0 | 0 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Keine geplante Infrastruktur- oder Output-Änderung. Im JSON bleiben die bekannten
+Null-/Leerwert-Normalisierungen bei kind und AI-NetworkPolicies sichtbar; beim
+neuen Grafana-DNS-01-Secret werden ausschließlich leere Metadata-Labels/-Annotations
+von `null` nach `{}` normalisiert. Das plant keine Secret-Aktualisierung oder
+Token-Rotation. Kein weiterer Apply und keine State-/Konfigurationskorrektur zur
+Unterdrückung dieser Read-Normalisierungen.
+
+Private Vollpläne, Apply-Log, ACME-Watches und Abnahmebelege liegen separat unter:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-tls-staging-apply-20261201T232755+0100/
+```
+
+Verzeichnis `0700`, Dateien `0600`. `apply-result.json` hält den exakten Plan-Hash
+und das Apply-Ergebnis fest; `certificate-verification.json`,
+`acme-lifecycle-summary.json` und die Watch-Dateien dokumentieren Ausstellung und
+Zertifikatsdaten. `dns-before.json` / `dns-after.json` und die autoritativen
+DNS-Antworten belegen die Bereinigung. `existing-infrastructure-verification.json`,
+`monitoring-before.json`, `monitoring-after.json`, die drei `*-after-summary.json`
+und `step1-acceptance.json` enthalten die Abschlussprüfungen. Secrets, private
+Schlüssel, Vollpläne und Backup-Dateien werden nicht in Git übernommen.
+
+Lesende Kommandos für spätere Statuskontrollen:
+
+```sh
+kubectl --kubeconfig=cluster/kubeconfig -n monitoring get issuer grafana-letsencrypt-staging
+kubectl --kubeconfig=cluster/kubeconfig -n monitoring get certificate grafana-staging
+kubectl --kubeconfig=cluster/kubeconfig -n monitoring get certificaterequest,order,challenge
+kubectl --kubeconfig=cluster/kubeconfig -n monitoring describe certificate grafana-staging
+```
+
+Erst nach Prüfung dieser Staging-Abnahme und eigener Freigabe Schritt 2
+implementieren und planen. Erst nach
+Production-Zertifikatsprüfung Schritt 3 implementieren und planen. Der spätere
+private HTTPS-Test muss den korrekten Hostnamen/SNI und vollständige TLS-
+Validierung verwenden; keine Abschaltung der TLS-Prüfung. Grafanas bestehende
+Daten bleiben bis zur gesondert freigegebenen Migration weiterhin auf `emptyDir`.
+
+**Schritt 1 erfolgreich bereitgestellt und technisch geprüft.** Ausschließlich
+das freigegebene Staging-Apply ausgeführt. Keine Helm-/Pod-/PVC-/Tunnel-Änderung,
+keine Datenmigration, keine öffentliche DNS-Route und keine Veröffentlichung.
+Nur die erwartete vorübergehende DNS-01-TXT-Änderung durch cert-manager, vollständig
+bereinigt. Die danach freigegebene Implementierung von Schritt 2 ist im folgenden
+Abschnitt dokumentiert; der Ingress bleibt unimplementiert. Keine Commits, Pushes
+oder Merges; `labs/kunde-a/` bleibt unangetastet.
+
+### Schritt 2 Production-Zertifikat: bereitgestellt und geprüft
+
+Nach erfolgreicher Abnahme von Staging wurden ausschließlich zwei Ressourcen
+in [`apps/grafana-https.tf`](../apps/grafana-https.tf) ergänzt. Die bisherigen
+Hostname-, Secret- und Staging-Blöcke sind **bytegleich erhalten**; lediglich der
+einleitende Kommentar beschreibt jetzt den aktuellen Stand. Keine neuen Provider,
+Variablen oder Änderungen an bestehenden Ressourcen.
+
+| Vollständige geplante Aktion | Konfiguration |
+| --- | --- |
+| **create** `kubernetes_manifest.grafana_production_issuer` | `cert-manager.io/v1`, **Issuer**, Name `grafana-letsencrypt-production`, Namespace `monitoring`; ACME-Endpunkt **`https://acme-v02.api.letsencrypt.org/directory`**, Kontakt über bestehendes sensibles `var.acme_email`; separates ACME-Konto-Secret **`grafana-production-account`**. Cloudflare-DNS-01 verwendet ausschließlich das vorhandene **`grafana-dns01-token`**, Schlüssel `api-token`; Solver-Auswahl exakt **`grafana.motion1.de`**. Abhängigkeit vom bestehenden, abgenommenen Staging-Certificate. |
+| **create** `kubernetes_manifest.grafana_production_certificate` | `cert-manager.io/v1`, **Certificate**, Name `grafana-production`, Namespace `monitoring`; `dnsNames=[grafana.motion1.de]`, separates TLS-Secret **`grafana-production-tls`**; `issuerRef.kind=Issuer`, `issuerRef.name=grafana-letsencrypt-production`. Terraform wartet bei einem später freigegebenen Apply auf **Ready=True**, Create-Timeout **15 Minuten**. |
+
+Kein zusätzlicher DNS-01-Secret: Der bestehende Secret wird referenziert, seine
+Write-only-Revision bleibt **1**. Keine Token-Rotation und keine Änderungen an den
+Web-/AI-Secrets. Staging verwendet unverändert `grafana-staging-tls` und
+`grafana-staging-account`. Zum Zeitpunkt der ursprünglichen Planung existierten
+Production-Issuer, Production-Certificate und `grafana-production-tls` noch nicht
+im Cluster. Ihre nachfolgende freigegebene Bereitstellung ist unten dokumentiert;
+die Production-Secrets wurden dabei von cert-manager erzeugt.
+
+**Vollständige Plan-Ergebnisse vom 01.12.2026:** `terraform fmt` für die Datei,
+`fmt -check` und `validate` aller drei Roots bestanden mit **0 Fehlern und
+0 Warnungen**. Die Pläne verwenden Refresh und kein Targeting. Die bestehende
+lokale `cloudflare.env` wurde jeweils in derselben Shell wie Terraform geladen,
+ohne Werte auszugeben.
+
+| Root | Add | Change | Destroy | Terraform-Plan-Exit-Code |
+| --- | ---: | ---: | ---: | ---: |
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | **2** | 0 | 0 | 2 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Die beiden oben genannten Ressourcen sind **sämtliche geplanten Aktionen**;
+keine Bestands- oder Output-Änderungen. Staging-Issuer, Staging-Certificate und
+DNS-01-Secret sind im Plan explizit **no-op**. Die bekannten Null-/Leerwert-
+Normalisierungen bei kind, AI-NetworkPolicies und leeren Metadata-Labels/-Annotations
+des Grafana-DNS-01-Secrets erscheinen weiterhin im JSON unter `resource_drift`;
+sie führen zu keiner geplanten Infrastrukturänderung. Keine Konfigurations-
+korrektur oder State-Bereinigung zur Unterdrückung dieser Read-Normalisierungen.
+
+Alle **sechs bestehenden Certificates**, einschließlich Grafana-Staging,
+bleiben Ready=True. UID, TLS-Secret-UID, Zertifikatsketten-Fingerprint, Revision
+und Gültigkeitszeitraum wurden vor/nach Planung verglichen: identisch. Issuer-
+und Certificate-Spezifikationen unverändert. Grafana-Deployment, ClusterIP-Service,
+Pod-UID `f475c173-30e0-4b03-beab-adcb19514add`, Container-IDs und Neustartzähler
+sowie PVC-UID/Spezifikation unverändert; alle Grafana-Container Ready, PVC weiterhin
+erwartungsgemäß `Pending`. Der Ingress-Bestand ist identisch. Alle **686 bisherigen
+Backup-Dateien** sowie übrige Terraform-/Variablendateien und Provider-Locks sind
+nach SHA-256 unverändert erhalten.
+
+Private vollständige Pläne, Logs, JSON-Dateien und Vorher-/Nachher-Belege:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-tls-production-20261201T234146+0100/
+```
+
+Verzeichnis `0700`, Dateien `0600`. `cluster-summary.json`, `apps-summary.json`
+und `ai-summary.json` enthalten die exakten Aktionen und Plan-Prüfsummen;
+`step2-verification.json` die Bestandsprüfung. Vollpläne können vertrauliche
+Bestandswerte enthalten und gehören nicht in Git oder einen PR. Für einen neuen
+Plan dieselbe vollständige Plan-Abfolge aus Phase 2 mit neuem privatem Ziel und
+geladenem `cloudflare.env` verwenden; keinen alten Plan ungeprüft anwenden.
+
+### Freigegebenes Production-Apply und Live-Abnahme
+
+Nach ausdrücklicher Freigabe wurde ein **neuer vollständiger apps-Plan** erstellt
+und geprüft: exakt **2 Add / 0 Change / 0 Destroy**, ausschließlich
+`kubernetes_manifest.grafana_production_issuer` und
+`kubernetes_manifest.grafana_production_certificate`. Vor Ausführung wurden
+Git-Branch/Head, Konfigurationsdateien und Plan-SHA-256 erneut abgeglichen.
+Ausschließlich dieser gespeicherte Plan wurde genau einmal angewendet, ohne
+Targeting. Ergebnis: **Exit-Code 0, 2 added, 0 changed, 0 destroyed**.
+
+Historischer Aufruf, nicht erneut ausführen:
+
+```sh
+umask 077
+set +x
+source "$HOME/.config/kubernetes-ai-iac/cloudflare.env"
+export TF_LOG=OFF
+grafana_production_apply_dir="$HOME/.config/kubernetes-ai-iac/plans/grafana-tls-production-apply-20261201T235059+0100"
+terraform -chdir=apps apply -input=false -no-color \
+  "$grafana_production_apply_dir/before/apps.tfplan"
+```
+
+Wie bei Staging wurden Challenge und Order vor Apply mit rein lesenden lokalen
+Kubernetes-Watches aufgezeichnet, danach beide Watch-Prozesse beendet. Der Verlauf
+wurde anhand des **Production-Issuer-Verweises** gefiltert, damit der bestehende
+Staging-Order für denselben Host nicht als Production-Nachweis gewertet wird.
+
+| Production-Abnahme | Tatsächliches Ergebnis |
+| --- | --- |
+| Issuer | `monitoring/grafana-letsencrypt-production`: **Ready=True**, ACME-Konto registriert, korrekter Production-Endpunkt. |
+| Certificate | `monitoring/grafana-production`: **Ready=True**. Zugehöriger CertificateRequest Ready=True; dessen Zertifikatsdaten identisch zum TLS-Secret. |
+| DNS-01 | Challenge `grafana-production-1-3392145234-586476379`: **DNS-01**, veröffentlicht (`presented=true`), Zustand **pending → valid**. Production-Order `grafana-production-1-3392145234`: **valid**. |
+| TLS-Secret | **`monitoring/grafana-production-tls`**, Typ `kubernetes.io/tls`; Zertifikat und privater Schlüssel vorhanden. Ausschließlich öffentliche Zertifikate lokal gesichert, kein privater Schlüssel ausgegeben oder gespeichert. |
+| Aussteller | **Let's Encrypt**, CN **`YR2`**, Land US; kein Staging-Aussteller. |
+| SAN | Exakt **`DNS:grafana.motion1.de`**, keine zusätzlichen Namen. |
+| Gültigkeit | **01.12.2026, 22:55:21 MEZ bis 01.03.2027, 22:55:20 MEZ**; zum Prüfzeitpunkt gültig. |
+| Vertrauenskette | OpenSSL-Prüfung mit Hostname und TLS-Server-Verwendungszweck erfolgreich, Exit-Code **0**: `grafana.motion1.de → Let's Encrypt YR2 → ISRG Root YR → ISRG Root X1`. Vertrauensanker aus dem System-CA-Bundle **`/etc/ssl/certs/ca-certificates.crt`**. |
+| DNS-Bereinigung | Cloudflare-API: **0** TXT-Einträge für `_acme-challenge.grafana.motion1.de`; beide autoritativen Nameserver `major.ns.cloudflare.com` und `maleah.ns.cloudflare.com`: autoritativ **0 TXT-Antworten**. Keine Challenge mehr vorhanden. |
+| DNS-Bestand | Alle **11 ursprünglichen DNS-Einträge vollständig identisch**. Keine Grafana-A-/AAAA-/CNAME-Route; keine manuelle DNS-Bereinigung. |
+
+Die erfolgreiche Kettenprüfung verwendet die mitgelieferten Zwischenzertifikate
+über `-untrusted` und die **System-CAs** als Vertrauensquelle. Es wurde kein
+Truststore verändert und keine TLS-Validierung abgeschaltet. Lesend reproduzierbar:
+
+```sh
+openssl verify -show_chain -purpose sslserver \
+  -verify_hostname grafana.motion1.de \
+  -CAfile /etc/ssl/certs/ca-certificates.crt \
+  -untrusted "$grafana_production_apply_dir/grafana-production-intermediates.crt" \
+  "$grafana_production_apply_dir/grafana-production-leaf.crt"
+```
+
+Alle **sechs zuvor vorhandenen Certificates** bleiben Ready=True. Certificate-
+UID, TLS-Secret-UID, vollständiger Zertifikatsketten-Fingerprint, Revision und
+Gültigkeitszeitraum wurden erneut verglichen: unverändert, ausdrücklich auch
+Grafana-Staging. Bestehende Issuer-/Certificate-Spezifikationen identisch.
+Grafanas Pod-UID `f475c173-30e0-4b03-beab-adcb19514add`, Container-IDs und jeweils
+drei Neustarts bleiben unverändert, alle Grafana-Container Ready. Deployment und
+Service unverändert, Grafana-Datenbank `ok`, weiterhin **25 Dashboards**. PVC-UID
+und Spezifikation unverändert, weiterhin erwartetes `Pending`; kein Consumer.
+Alle **fünf Monitoring-Pods Ready**, unveränderte Pod-UIDs und dieselben
+**13/13 Prometheus-Targets UP** vor und nach Apply. Alle **686 Backup-Dateien**
+sowie Terraform-Konfiguration und Provider-Locks sind unverändert erhalten.
+
+Abschließende **vollständige Drift-Pläne** mit Refresh und ohne Targeting:
+
+| Root | Add | Change | Destroy | Terraform-Plan-Exit-Code |
+| --- | ---: | ---: | ---: | ---: |
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 0 | 0 | 0 | 0 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Keine geplante Infrastruktur- oder Output-Änderung. `apps/` enthält auch keine
+Rohdaten-Abweichung in `resource_drift`. Bei kind und AI-NetworkPolicies bleiben
+die bereits dokumentierten Null-/Leerwert-Normalisierungen sichtbar; keine
+weiteren Applies oder Änderungen zur Unterdrückung dieser Read-Normalisierungen.
+
+Private Vollpläne, Apply-Log, ACME-Watches und Prüfbelege liegen unter:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-tls-production-apply-20261201T235059+0100/
+```
+
+Verzeichnis `0700`, Dateien `0600`. `apply-result.json` enthält den verwendeten
+Plan-Hash, `certificate-verification.json` die Zertifikatsdaten und den Hash des
+verwendeten System-CA-Bundles. `openssl-verify-command.json` und
+`openssl-chain-verification.txt` halten die genaue Kettenprüfung fest.
+ACME-Watches, `acme-lifecycle-summary.json`, DNS-Vorher-/Nachher-Snapshots,
+autoritative Antworten, Fingerprint-Vergleiche, Monitoring-Berichte und die drei
+`*-after-summary.json` belegen die übrigen Prüfungen. `step2-acceptance.json`
+fasst die Abnahme zusammen; `evidence-sha256.json` sichert die Belege ohne
+Selbstreferenz. Keine Secrets, privaten Schlüssel, States oder Pläne in Git.
+
+**Schritt 2 erfolgreich bereitgestellt und geprüft.** Kein Ingress erstellt,
+keine Helm-, DNS-Routing- oder Tunnel-Änderung, keine Migration oder Pod-Neustarts.
+Nur der erwartete temporäre DNS-01-TXT-Eintrag, vollständig bereinigt. Der
+private HTTPS-Ingress wurde danach im folgenden Schritt 3 separat freigegeben und
+bereitgestellt. Grafana ist weiterhin nicht
+veröffentlicht. Keine Commits, Pushes oder Merges;
+`labs/kunde-a/` bleibt unangetastet.
+
+### Schritt 3 privater HTTPS-Ingress: bereitgestellt und abgenommen
+
+Nach Abnahme von Production wurde in
+[`apps/grafana-https.tf`](../apps/grafana-https.tf) ausschließlich der Ingress
+ergänzt. Alle vorhandenen Secret-, Issuer- und Certificate-Blöcke sind bytegleich
+erhalten; nur der einleitende Kommentar beschreibt zusätzlich den neuen Stand.
+Keine Helm-Werte, Grafana-Einstellungen, Ports, NetworkPolicies oder Provider
+geändert. Der ursprüngliche Plan wurde separat geprüft; die danach ausdrücklich
+freigegebene Bereitstellung und Abnahme sind unten dokumentiert.
+
+Die vollständige Liste geplanter Aktionen besteht aus genau einem Eintrag:
+
+| Aktion / Ressource | Vollständige Konfiguration |
+| --- | --- |
+| **create** `kubernetes_ingress_v1.grafana_https` | Name **`grafana-https`**, Namespace **`monitoring`**; Ingress-Klasse **`traefik`**; Annotationen `traefik.ingress.kubernetes.io/router.entrypoints=websecure` und `traefik.ingress.kubernetes.io/router.tls=true`; TLS-Host und einzige Host-Regel **`grafana.motion1.de`**, Secret **`grafana-production-tls`** über die bestehende Production-Certificate-Referenz; Pfad **`/`**, Typ **`Prefix`**, Backend **`monitoring-grafana:80`**. |
+
+Die TLS-Secret-Referenz stellt die Abhängigkeit vom bestehenden Production-
+Certificate her. Es wird kein Ingress am HTTP-Entrypoint `web` und keine
+Wildcard-/Default-Backend-Regel angelegt. Der bestehende Grafana-Service wird
+mit seinem tatsächlich geprüften Namen referenziert; kein neuer Service oder
+zusätzlicher Terraform-Datenabruf dafür.
+
+**Tatsächliche Ports und Backend-Erreichbarkeit:**
+
+| Strecke | Live geprüfter Wert |
+| --- | --- |
+| Traefik-Service | `web/traefik`, **ClusterIP**, Port **443**, Portname `websecure`. |
+| Traefik-Container | HTTPS-Entrypoint **`websecure` auf 8443**, `websecure.http.tls=true`; Service `443 → 8443`. |
+| Grafana-Service | `monitoring/monitoring-grafana`, **ClusterIP**, Port **80**, Portname `http-web`, TargetPort-Name `grafana`. |
+| Grafana-Endpoint | Ready/serving, **`10.244.0.13:3000`**; Service `80 → 3000`, Backend-Protokoll HTTP im Cluster. |
+| Tatsächlicher Netzwerkpfad | Ein `wget`-GET **im bestehenden Traefik-Container** an `http://monitoring-grafana.monitoring.svc.cluster.local:80/api/health` endete mit Exit-Code **0**, Grafana `database=ok`, Version **13.3.2**. |
+
+Der Test verwendet dieselbe Netzwerk-Namespace wie der Traefik-Prozess und
+prüft Kubernetes-DNS, Service-Routing und Grafana-Antwort. Keine temporären Pods,
+Container oder Softwareinstallationen. In `web` und `monitoring` bestehen keine
+NetworkPolicies; bestehende AI-Policies bleiben unverändert. HTTPS endet später
+am Traefik-Entrypoint, das vorhandene interne Grafana-HTTP-Backend bleibt erhalten.
+
+### Prüfung der öffentlichen Tunnel-Routen
+
+Die frisch vom Provider gelesene Tunnel-Konfiguration im vollständigen Plan
+enthält weiterhin ausschließlich die exakten Host-Regeln **`lab.motion1.de`**
+und **`openweb.motion1.de`**, danach **`http_status:404`** ohne Host-/Pfadbedingung.
+Keine Wildcard-Regel und kein Grafana-Host. Beide vorhandenen Origin-SNI-Werte
+entsprechen ihrem jeweiligen Host; HTTP-Host bleibt bei lab unverändert und ist
+bei Open WebUI explizit auf `openweb.motion1.de` gesetzt. Kein bestehender Host
+überschreibt den HTTP-Host auf Grafana. Origin-TLS-Validierung bleibt aktiv,
+Open-WebUI-Access-JWT weiterhin verpflichtend.
+
+Mit dem **vorhandenen cloudflared-Binary im laufenden Pod** wurde dessen
+`tunnel ingress rule`-Prüfer ausgeführt. Die Prüfeingabe enthält die vom Provider
+gelesenen **Hostname-/Pfad-/Service-Felder in identischer Reihenfolge** als
+temporäre stdin-Konfiguration. Origin-Request-Optionen nehmen nicht an dieser
+Regelauswahl teil und wurden separat wie oben geprüft. Es wurde keine Datei im
+Pod oder aktive Tunnel-Konfiguration geändert und kein Tunnel-Prozess neu gestartet.
+Siehe [Cloudflare: Regelprüfung und Catch-all](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/configuration-file/#test-ingress-rules).
+
+| Prüffall | Tatsächliche Regelauswahl |
+| --- | --- |
+| `https://grafana.motion1.de/` | Regel **#2**, `http_status:404`. |
+| `http://grafana.motion1.de/` | Regel **#2**, `http_status:404`. |
+| `https://grafana.motion1.de/api/health` | Regel **#2**, `http_status:404`. |
+| `https://grafana.motion1.de:443/login` | Regel **#2**, `http_status:404`. |
+| Kontrollfall `https://lab.motion1.de/` | Regel **#0**, bisheriger HTTPS-Traefik-Origin. |
+| Kontrollfall `https://openweb.motion1.de/` | Regel **#1**, bisheriger HTTPS-Traefik-Origin. |
+
+Die Cloudflare-DNS-API bestätigt **keine A-/AAAA-/CNAME-Route** für
+`grafana.motion1.de`; alle **11 vorhandenen DNS-Einträge** sind vor/nach den
+Prüfungen vollständig identisch. Der neue Ingress wird nicht in die öffentliche
+Tunnel-Konfiguration aufgenommen. Vor einer späteren externen Veröffentlichung
+bleiben Access-Anwendung, Allowlist/PIN und verpflichtende JWT-Prüfung sowie
+gesondert freigegebene DNS-/Tunnel-Änderungen erforderlich.
+
+### Ursprüngliche vollständige Schritt-3-Pläne und unveränderter Bestand
+
+`terraform fmt` für die Datei sowie `fmt -check` und `validate` aller drei Roots
+bestanden mit **0 Fehlern und 0 Warnungen**. `cloudflare.env` wurde jeweils in
+derselben Shell wie Terraform geladen, ohne Werte auszugeben. Alle Pläne sind
+vollständig, mit Refresh und ohne Targeting:
+
+| Root | Add | Change | Destroy | Terraform-Plan-Exit-Code |
+| --- | ---: | ---: | ---: | ---: |
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | **1** | 0 | 0 | 2 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Einzige Aktion ist die oben beschriebene Ingress-Erstellung; keine Bestands-
+oder Output-Änderungen. `apps/` enthält keine Rohdaten-Abweichung in
+`resource_drift`; kind und AI-NetworkPolicies zeigen nur die bereits dokumentierten
+Null-/Leerwert-Normalisierungen ohne geplante Infrastrukturänderung. Keine
+Konfigurationskorrektur oder State-Bereinigung zur Unterdrückung dieser Meldungen.
+
+Alle **sieben bestehenden Certificates** sind weiterhin Ready=True, einschließlich
+unveränderter Fingerprints, Revisionen, Gültigkeitszeiträume sowie Certificate-/
+TLS-Secret-UIDs. Grafana-, Traefik- und cloudflared-Pod-/Container-IDs und
+Neustartzähler bleiben unverändert. Grafana-Deployment/-Service, Traefik-Service,
+PVC und Ingress-Bestand unverändert; PVC weiterhin erwartetes `Pending`.
+Alle **686 Backup-Dateien** sowie übrige Terraform-/Variablendateien und Provider-
+Locks sind nach SHA-256 unverändert erhalten.
+
+Private Vollpläne, Logs, Backend-/Regelprüfungen und Vorher-/Nachher-Belege:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-private-ingress-20261202T000542+0100/
+```
+
+Verzeichnis `0700`, Dateien `0600`. Die drei `*-summary.json` enthalten die exakten
+Aktionen und Plan-SHA-256; `step3-verification.json` die Bestandsprüfung,
+`traefik-grafana-health.json` den tatsächlichen Backend-Aufruf und
+`tunnel-rule-verification.json` die Match-Ergebnisse. Vollpläne enthalten
+gegebenenfalls vertrauliche Bestandswerte und gehören nicht in Git oder einen PR.
+
+### Private HTTPS-Prüfkommandos für spätere Kontrollen
+
+Der Ingress ist nach Freigabe bereitgestellt und die weiter unten dokumentierte
+Health-/TLS-Abnahme erfolgreich abgeschlossen. Dieses Runbook dient späteren
+lesenden Kontrollen: ausschließlich lokalen Port-Forward auf Traefiks
+**Service-Port 443** starten. Vorhandene Port-Forwards bleiben unberührt;
+Loopback-Port **9443** vor erneuter Verwendung auf Verfügbarkeit prüfen. Die
+temporären Forwards der ursprünglichen Abnahme wurden vollständig beendet.
+
+Terminal 1, für eine spätere Statuskontrolle:
+
+```sh
+kubectl --kubeconfig=cluster/kubeconfig -n web port-forward \
+  --address=127.0.0.1 svc/traefik 9443:443
+```
+
+Terminal 2, erst danach:
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/kubernetes-ai-iac/checks"
+grafana_https_test_dir="$(mktemp -d "$HOME/.config/kubernetes-ai-iac/checks/grafana-private-https-XXXXXXXX")"
+
+curl --noproxy '*' --proto '=https' --max-time 15 --fail --silent --show-error \
+  --cacert /etc/ssl/certs/ca-certificates.crt \
+  --connect-to grafana.motion1.de:443:127.0.0.1:9443 \
+  --dump-header "$grafana_https_test_dir/health-headers.txt" \
+  --output "$grafana_https_test_dir/health.json" \
+  https://grafana.motion1.de/api/health
+python3 -B -c 'import json,sys; assert json.load(sys.stdin)["database"] == "ok"' \
+  < "$grafana_https_test_dir/health.json"
+
+# Optionaler Login-Seitencheck; kein Bestandteil der Health-/TLS-Abnahme.
+curl --noproxy '*' --proto '=https' --max-time 15 --fail --silent --show-error \
+  --cacert /etc/ssl/certs/ca-certificates.crt \
+  --connect-to grafana.motion1.de:443:127.0.0.1:9443 \
+  --dump-header "$grafana_https_test_dir/login-headers.txt" \
+  --output "$grafana_https_test_dir/login.html" \
+  https://grafana.motion1.de/login
+
+openssl s_client -connect 127.0.0.1:9443 -servername grafana.motion1.de \
+  -verify_hostname grafana.motion1.de -verify_return_error \
+  -CAfile /etc/ssl/certs/ca-certificates.crt -brief -no_ign_eof \
+  < /dev/null > "$grafana_https_test_dir/tls-verification.txt" 2>&1
+```
+
+Die URL bleibt **`https://grafana.motion1.de` auf Port 443**; `--connect-to` ändert
+nur das lokale Verbindungsziel. SNI, HTTP-Host und Hostname-Prüfung bleiben korrekt,
+der System-Truststore validiert die Kette. Kein `-k`, kein manipuliertes Host-Header-
+TLS-Testziel, keine `/etc/hosts`-/DNS-Änderung und keine Weiterleitung über einen
+HTTP-Proxy. Erwartet: erfolgreiche TLS-Verifikation, Grafana-Health `database=ok`
+und vorhandene Login-Seite. Header-/Testdateien bleiben privat. Anschließend den
+eigenen Port-Forward mit Ctrl-C beenden und DNS-/Tunnel-Regeln sowie vollständige
+Drift-Pläne erneut prüfen. Grafanas Einstellungen und sein aktueller `emptyDir`-
+Speicher bleiben in dieser Phase unverändert.
+
+### Freigegebenes privates Ingress-Apply und Phase-3-Abnahme
+
+Am **02.12.2026 um 00:19 Uhr MEZ** wurde nach erneuter Git-/Bestandsprüfung ein
+**frischer vollständiger apps-Plan** angewendet. Er enthielt exakt **1 Add /
+0 Change / 0 Destroy**, ausschließlich
+`kubernetes_ingress_v1.grafana_https`. Plan-SHA-256, Git-Head und Konfiguration
+wurden vor Ausführung erneut abgeglichen. Nur dieser gespeicherte Plan wurde
+ohne Targeting ausgeführt: **Exit-Code 0, 1 added, 0 changed, 0 destroyed**.
+
+Historischer Aufruf, nicht erneut ausführen:
+
+```sh
+umask 077
+set +x
+source "$HOME/.config/kubernetes-ai-iac/cloudflare.env"
+export TF_LOG=OFF
+grafana_ingress_apply_dir="$HOME/.config/kubernetes-ai-iac/plans/grafana-private-ingress-apply-20261202T001744+0100"
+terraform -chdir=apps apply -input=false -no-color \
+  "$grafana_ingress_apply_dir/before/apps.tfplan"
+```
+
+Die live gelesene Ingress-Konfiguration entspricht vollständig dem oben
+dokumentierten Plan: Namespace `monitoring`, Host `grafana.motion1.de`, Klasse
+`traefik`, ausschließlich `websecure`/TLS, `grafana-production-tls`, Backend
+`monitoring-grafana:80`, Pfad `/` mit `Prefix`.
+
+Für die Abnahme wurde **ein eigener temporärer kubectl-Prozess** mit ausschließlich
+Loopback-Bindings gestartet:
+
+```sh
+kubectl --kubeconfig=cluster/kubeconfig -n web port-forward \
+  --address=127.0.0.1 svc/traefik 9443:443 9080:80
+```
+
+| Private Live-Prüfung | Ergebnis |
+| --- | --- |
+| Hostname und SNI | URL **`https://grafana.motion1.de`**, Verbindungsziel ausschließlich `127.0.0.1:9443`; Host und SNI bleiben `grafana.motion1.de`. Keine DNS-/Hosts-Datei-Änderung. |
+| Vollständiges TLS | Python mit **CERT_REQUIRED + Hostname-Prüfung**, curl und OpenSSL validieren gegen **`/etc/ssl/certs/ca-certificates.crt`**. OpenSSL **Verification: OK**, Exit-Code 0, **TLS 1.3**. Kein Überspringen der Zertifikatsprüfung. |
+| Ausgeliefertes Zertifikat | SHA-256 des tatsächlich empfangenen Leaf-Zertifikats identisch zum Leaf aus **`monitoring/grafana-production-tls`**; SAN exakt `grafana.motion1.de`. |
+| Grafana-Routing | HTTPS-GET `/api/health`: **HTTP 200**, **`database=ok`**. Damit Ingress, TLS-Secret, Traefik und Backend gemeinsam live geprüft. |
+| HTTP-Negativtest | Loopback `9080 → Service 80`: Host `grafana.motion1.de`, Pfad `/api/health`: **HTTP 404**. Kein Grafana-Router am unverschlüsselten Entrypoint. |
+| Bestehende private Routen | Website über ihren korrekten HTTPS-Host: **HTTP 200**. Open WebUI über `https://openweb.motion1.de/health`: **HTTP 200**, **`status=true`**, jeweils mit vollständiger TLS-Prüfung. |
+| Bereinigung | Eigener Port-Forward-Prozess beendet; **9443 und 9080 nicht mehr geöffnet**. Bereits vorhandene andere Port-Forwards unverändert. Bereinigung ist auch bei Testfehlern im `finally`-Block vorgesehen. |
+
+### Öffentliche Live-Prüfung einschließlich abweichender Host-Header
+
+Alle folgenden Fälle wurden **vor und nach Apply** gegen die echte Cloudflare-
+Edge geprüft, ohne Redirect-Following, ohne Zugangsdaten und mit vollständiger
+TLS-Prüfung für den jeweiligen URL-/SNI-Host. Die Direct-Edge-Fälle verbinden
+lediglich den Client mit der bestehenden Edge über `--connect-to`; es wird kein
+öffentlicher DNS-Eintrag angelegt. Wo HTTP 200 erlaubt ist, wird der Body-Fingerprint
+gegen die bekannte Website geprüft, damit keine Grafana-Antwort akzeptiert wird.
+
+| Öffentlicher Prüffall | Vor / nach Apply | Aussage |
+| --- | --- | --- |
+| `https://lab.motion1.de/`, normaler Host | **200 / 200**, Website-Body identisch | Bestehende Website unverändert erreichbar. |
+| `https://openweb.motion1.de/`, normaler Host | **302 / 302**, derselbe Access-Login-Host | Bestehender öffentlicher Access-Schutz unverändert; zusätzlich privater Open-WebUI-Health-Check erfolgreich. |
+| URL/SNI `lab.motion1.de`, HTTP-Host **`grafana.motion1.de`**, `/api/health` | **530 / 530** | Keine Grafana-Antwort über die Website-Route. |
+| URL/SNI `openweb.motion1.de`, HTTP-Host **`grafana.motion1.de`**, `/api/health` | **530 / 530** | Keine Grafana-Antwort über die Open-WebUI-Route. |
+| URL/SNI/HTTP-Host **`grafana.motion1.de`**, Verbindung direkt zur bestehenden Edge, `/api/health` | **530 / 530** | Auch beim Umgehen des fehlenden Client-DNS-Lookups keine öffentliche Grafana-Route. |
+| URL/SNI/HTTP-Host `lab.motion1.de`, **X-Forwarded-Host und X-Original-Host `grafana.motion1.de`** | **200 / 200**, ausschließlich identischer Website-Body | Forwarded-Host-Header machen Grafana nicht erreichbar. |
+| URL/SNI **`grafana.motion1.de`**, HTTP-Host **`lab.motion1.de`**, Verbindung zur bestehenden Edge | **200 / 200**, ausschließlich identischer Website-Body | Die erlaubte Website bleibt die Antwort; keine Grafana-Antwort trotz abweichendem SNI/Host. |
+
+Alle **11 ursprünglichen Cloudflare-DNS-Einträge** bleiben vollständig identisch;
+keine A-/AAAA-/CNAME-Route für Grafana. Die bestehende Tunnel-Konfiguration bleibt
+bei den beiden exakten Hosts plus **`http_status:404`-Catch-all**; keine neue
+Tunnel-Route, kein geänderter Origin-Host und keine abgeschaltete TLS-/JWT-Prüfung.
+Grafana bleibt ausschließlich im privaten Cluster-Netz beziehungsweise über
+einen ausdrücklich lokalen Port-Forward zugänglich.
+
+### Abschließender Bestand und Drift nach Ingress-Apply
+
+Alle **sieben Certificates** weiterhin Ready=True, einschließlich identischer
+Fingerprints, Certificate-/TLS-Secret-UIDs, Revisionen und Gültigkeitszeiträume.
+Bestehende Issuer und die drei bisherigen Ingresses unverändert; einzig neuer
+Ingress `monitoring/grafana-https`. Grafana-Pod-UID
+`f475c173-30e0-4b03-beab-adcb19514add`, Container-IDs und jeweils drei Neustarts
+sind unverändert, ebenso PVC-UID/Spezifikation und erwartetes `Pending`.
+Keine Grafana-Konfigurations- oder Helm-Änderung, keine Datenmigration.
+Traefik-, cloudflared- und alle
+Monitoring-Pod-/Container-IDs und Neustartzähler unverändert.
+Alle **fünf Monitoring-Pods Ready**, **13/13 Prometheus-Targets UP** und weiterhin
+25 Grafana-Dashboards. Alle **686 Backup-Dateien** sowie Terraform-Konfiguration,
+Variablendateien und Provider-Locks sind nach SHA-256 unverändert erhalten.
+
+Nach Beenden der temporären Forwards vollständige neue Drift-Pläne mit Refresh,
+ohne Targeting:
+
+| Root | Add | Change | Destroy | Terraform-Plan-Exit-Code |
+| --- | ---: | ---: | ---: | ---: |
+| `cluster/` | 0 | 0 | 0 | 0 |
+| `apps/` | 0 | 0 | 0 | 0 |
+| `ai/` | 0 | 0 | 0 | 0 |
+
+Keine geplante Infrastruktur-/Output-Änderung. Im JSON stehen die bekannten
+Null-/Leerwert-Normalisierungen bei kind und AI-NetworkPolicies sowie beim neuen
+Ingress ausschließlich `metadata.labels: null → {}`. Dafür ist keine Update-
+Aktion geplant; kein weiterer Apply und keine Korrektur zur Unterdrückung dieser
+Read-Normalisierungen.
+
+Private Vollpläne, öffentliche und private HTTP-/TLS-Belege, Header-Proben,
+Port-Forward-Cleanup und Vorher-/Nachher-Prüfsummen:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-private-ingress-apply-20261202T001744+0100/
+```
+
+Verzeichnis `0700`, Dateien `0600`. `apply-result.json` enthält den verwendeten
+Plan-Hash, `private-https-verification.json` und `peer-tls-verification.json` die
+echte TLS-/Health-Prüfung, `openssl-live-verification.txt` den OpenSSL-Nachweis.
+`public-before.json` / `public-after.json` sowie zugehörige Befehle und private
+Antwortdateien dokumentieren alle Host-/SNI-/Forwarded-Host-Fälle.
+`port-forward-cleanup.json` bestätigt die entfernten Test-Bindings;
+`phase3-acceptance.json` fasst die abgeschlossene Abnahme zusammen. Die drei
+`*-after-summary.json` und das selbst ausgeschlossene `evidence-sha256.json`
+halten Drift-/Prüfsummennachweise fest. Keine Zugangsdaten, privaten Schlüssel,
+States, Plans oder Backups in Git.
+
+**Phase 3 abgeschlossen:** Staging, Production-Zertifikat und privater HTTPS-
+Ingress erfolgreich abgenommen. **Keine Cloudflare-Veröffentlichung**, keine
+Helm-/Grafana-Konfigurationsänderung, Datenmigration oder Pod-Neustarts. Alle
+eigenen temporären Test-Port-Forwards beendet. Externe Veröffentlichung und
+Datenmigration bleiben eigenständige spätere Aufgaben. Keine Commits, Pushes
+oder Merges; `labs/kunde-a/` bleibt unangetastet.
+
+## Grafana-Veröffentlichung: Phase 4 Vorbereitung der Datenmigration
+
+Stand **02.12.2026** auf `feature/grafana-publication`: **ausschließlich
+Vorbereitung**, Migration und HTTPS-Helm-Werte noch nicht angewendet. Das neue
+Produktionsbackup und die vollständige isolierte Restore-Abnahme sind bestanden.
+Der produktive Grafana-Pod wurde weder ersetzt, skaliert noch neu gestartet;
+der PVC wurde nicht gemountet oder befüllt. Phase 4 bleibt offen.
+
+### Frische Sicherung und erneute Restore-Abnahme
+
+Das abgenommene Verfahren aus Phase 1 wurde unverändert wiederverwendet:
+`inventory.py`, `sqlite_snapshot.py`, `verify.py`, `prepare_restore.py` und
+`restore_check.py`. Neue Ziele, ausschließlich außerhalb des Repositorys:
+
+```text
+~/.config/kubernetes-ai-iac/backups/grafana/phase4-preparation-20261202T003744+0100/
+~/.config/kubernetes-ai-iac/backups/grafana/phase4-preparation-20261202T003744+0100-restore-test/
+~/.config/kubernetes-ai-iac/plans/grafana-migration-preparation-20261202T003744+0100/
+```
+
+Verzeichnisse `0700`, Dateien `0600`; nur benötigte Plugin-Executables `0700`.
+Alle **686 bisherigen Backup-Dateien** wurden anhand ihrer vor Beginn erfassten
+SHA-256-Werte auf Erhalt und unveränderten Inhalt geprüft. Die neuen Sicherungs-
+und Restore-Verzeichnisse kommen hinzu; kein altes Archiv wurde überschrieben.
+
+| Prüfung | Tatsächliches Ergebnis |
+| --- | --- |
+| Produktionsquelle | Bestehendes `emptyDir`, ausschließlich read-only im Docker-Backup-Helfer; SQLite-Verbindung `mode=ro` |
+| Konsistenz | SQLite Online Backup API; Original-Journalmodus lesend als `delete` nachgewiesen; keine einfache Live-Dateikopie |
+| Archiv | 57.722.880 Bytes, SHA-256 `cf418d3d0deecb1a047d4a88ca818f2993051fbd792fe84429191b72cb7306d2` |
+| Offline-Prüfung | 552 Datendateien mit Einzelhashes, `integrity_check=ok`, keine Foreign-Key-Verletzung, Zählungen sämtlicher 93 Tabellen identisch |
+| Dashboardmodelle | 25/25 vollständig identisch, einschließlich `version` im ergänzenden Test |
+| Berechtigungen | 50/50 effektive API-Einträge; feldgenauer Multiset-Vergleich einschließlich Metadaten und Duplikatanzahlen; neun Vergleichstests bestanden |
+| Benutzer | Ein bestehender Benutzer, Admin-/Organisationsrolle identisch; echter Passwort-/Session-Login bestanden |
+| Weitere Daten | Zwei identische Datenquellen, keine Ordner; Organisationspräferenzen unverändert |
+| Plugins | Vollständig im Archiv: Explore Traces, Logs Drilldown, Pyroscope und Metrics Drilldown jeweils 3.2.0 sowie Advisor 1.1.4 |
+| Verschlüsselung | `defaults.ini`, Laufzeitkonfiguration, `GF_*` und Admin-Secret privat erfasst und wiederverwendet; Snapshot enthält drei `data_keys`- und zwei `secrets`-Datensätze |
+| Produktionskontrolle | Pod-UID, alle drei Container-IDs und Neustartzähler unverändert; Datenbank gesund, 13/13 Prometheus-Targets UP |
+| Test-Cleanup | Restore regulär mit Exit 0 beendet; ausschließlich die beiden Backup-/Restore-Container entfernt, API-Clients automatisch entfernt; alle Dateien erhalten |
+
+Backup und Restore verwendeten dieselben bereits genehmigten Image-Digests wie
+Phase 1. Beide Images waren lokal vorhanden und wurden gegen `RepoDigests`
+geprüft, kein neuer Download erforderlich. Kein Container war privilegiert,
+hatte zusätzliche Capabilities, Docker-Socket, veröffentlichte Ports oder ein
+externes Netzwerk. Der Restore lief als Host-UID/GID `1000:1000` auf seiner
+privaten Kopie; produktives Grafana läuft weiterhin als `472:472` mit
+`fsGroup=472`. Die unterschiedlichen Test-Dateieigentümer müssen bei der
+Migration ausdrücklich umgesetzt werden.
+
+Die isolierten Logs enthalten dieselben erklärten Einschränkungen wie Phase 1:
+fehlende leere Plugin-/Alerting-Provisionierungsverzeichnisse und einen wegen
+`network=none` nicht erreichbaren Update-Check. Keine entsprechende produktive
+Provisionierungsdatei fehlt im Backup. Live-Prometheus-Abfragen sind im
+netzisolierten Restore absichtlich nicht möglich; die 13 Targets wurden an der
+produktiven Instanz geprüft. Beide Datenquellen besitzen aktuell keine befüllten
+`secure_json_data`; damit beweist der Test keine Entschlüsselung eines solchen
+Credentials. Er erhält die vollständigen verschlüsselten Daten und die bisherige
+Schlüsselkonfiguration. Der effektive Grafana-Schlüssel stammt aktuell aus der
+gesicherten `defaults.ini` des identischen Image-Digests, ohne Environment-/INI-
+Override. Keine Rotation oder Neugenerierung im Zuge dieser Migration; auch ein
+Image-Upgrade wäre dafür ein eigener Prüfpunkt.
+
+Die reproduzierbaren Backup-/Restore-Befehle stehen im Abschnitt
+„Sicherungsverfahren und tatsächlich ausgeführte Befehle“ und
+„Isolierter Grafana-Wiederherstellungstest“ der
+Phase 1. Für diesen Lauf zuerst ein neues `grafana_bundle` mit
+`inventory.py --output` anlegen und dann genau diese Abfolge mit dessen
+`source.json` verwenden. Zusätzlich wurde vor dem Backup die schreibgeschützte
+SQLite-Verbindung nach `PRAGMA journal_mode` gefragt. Ausgeführte Argumentlisten,
+Mount-/Sandbox-Prüfungen, Archiv-Prüfsumme, vollständige Restore-API-Abnahme und
+der zusätzliche exakte Modellvergleich liegen privat im oben genannten
+Plan-Verzeichnis (`backup-command.json`, `backup-security.json`,
+`restore-security.json`, `restore-api-check.json`,
+`restore-exact-model-check.json`, `temporary-container-cleanup.json`).
+Die `false`-Flags in `inventory-manifest.json` beschreiben allein den Zeitpunkt
+der Inventarisierung vor der Sicherung; sie wurden nicht nachträglich umgeschrieben.
+
+### Vorbereitete Helm-Werte und Manifestvergleich
+
+Die einzige neue Terraform-Konfigurationsänderung dieser Phase liegt im
+Grafana-Block von [`apps/main.tf`](../apps/main.tf), innerhalb der bestehenden
+`helm_release.monitoring`. `kube-prometheus-stack` bleibt auf **94.1.0**, das
+gebündelte Grafana-Chart auf **14.6.1**, das vorhandene Grafana-Image unverändert.
+Die Werte werden von den tatsächlich verwendeten Chart-Templates unterstützt:
+
+```yaml
+grafana:
+  persistence:
+    enabled: true
+    existingClaim: grafana-data
+  deploymentStrategy:
+    type: Recreate
+  initChownData:
+    enabled: false
+  grafana.ini:
+    server:
+      domain: grafana.motion1.de
+      root_url: https://grafana.motion1.de/
+      protocol: http
+    security:
+      cookie_secure: true
+      cookie_samesite: lax
+```
+
+`grafana.ini` ist der tatsächliche Chart-Schlüssel für `server` und `security`.
+Traefik terminiert HTTPS mit dem bereits geprüften Produktionszertifikat;
+Grafanas bestehendes internes HTTP-Backend bleibt erhalten. Der Login bleibt
+aktiv, keine Änderung an Authentifizierung oder Anonymous Access. Nach dem
+Wechsel den Browser ausschließlich über den korrekten HTTPS-Hostnamen ansprechen:
+ein einfacher HTTP-Port-Forward kann Secure-Session-Cookies nicht ersetzen.
+
+`existingClaim` verhindert einen zusätzlichen, vom Chart erzeugten PVC.
+`Recreate` beendet den alten Pod vor Start des neuen Pods. Mit aktivierter
+Persistenz würde das Chart standardmäßig einen Root-Init-Container
+`init-chown-data` mit `CHOWN`/`DAC_OVERRIDE` ergänzen. Deshalb ausdrücklich
+`initChownData.enabled=false`: Die separat freizugebende Migration muss Eigentum
+und Schreibbarkeit als UID/GID 472 zuvor nachweisen. Keine Rechteerweiterung im
+Grafana-Pod und kein neuer Image-Download für diesen Init-Container.
+
+`helm lint --strict` sowie Render-Vergleiche mit Kubernetes 1.35.8 und den
+tatsächlichen API-Versionen sind bestanden. Von **102 gerenderten Objekten**
+(92 ohne Helm-Hooks) ändern sich ausschließlich:
+
+- `ConfigMap monitoring/monitoring-grafana`: die fünf Server-/Cookie-Werte in `grafana.ini`.
+- `Deployment monitoring/monitoring-grafana`: Strategie, Konfigurations-Checksum
+  und Volume `storage` von `emptyDir` auf `persistentVolumeClaim/grafana-data`.
+
+Keine Ressourcen kommen im Chart hinzu oder entfallen. Alle Nicht-Grafana-
+Helm-Werte, Services, RBAC, Probes, Container-Images, Dashboards, Sidecars und
+Datenquellen sind identisch. Der bestehende Admin-Secret-Inhalt bleibt exakt
+erhalten: zusätzlich zum lokalen Render wurde `helm template --dry-run=server`
+ausgeführt, damit das Template mittels `lookup` den bestehenden Secret liest.
+Es wurde nichts installiert. Gegenüber dem historisch gespeicherten Release-
+Manifest wird zusätzlich dessen `checksum/secret` im Grafana-Pod-Template neu
+berechnet; dies betrifft ausschließlich dasselbe Deployment und ist **keine
+Credential-Rotation**. Die Secret-Daten wurden separat vollständig verglichen.
+Lokale Render-Fixtures mit Secret-Werten liegen ausschließlich privat außerhalb
+des Repositorys und sind keine Terraform-Eingaben.
+
+**Zusätzlicher Ausführungs-Gate: bestehende Helm-Hooks.** Der reine Manifest-
+Vergleich bildet nicht alle Laufzeiteffekte eines späteren Upgrades ab. Das
+unveränderte Parent-Chart enthält `pre-upgrade`- und `post-upgrade`-Hooks für
+`monitoring-kube-prometheus-admission-create` und
+`monitoring-kube-prometheus-admission-patch`, einschließlich temporärer
+ServiceAccount-/Role-/Binding-Ressourcen. Diese würden bei einem normalen
+Helm-Upgrade erneut laufen: TLS-Secret prüfen/anlegen und Admission-Webhook-
+Konfiguration patchen. Die bestehenden Grafana-Test-Hooks laufen dagegen erst
+bei einem separaten `helm test`. `helm-unchanged-hooks.json` hält alle zehn
+unveränderten Hook-Objekte samt Annotationen fest. **Es wurde kein Hook ausgeführt.**
+Für die Anforderung „ausschließlich Grafana ändern“ muss vor einem Apply
+ausdrücklich entschieden werden, ob die unveränderten Admission-Hooks mitlaufen
+dürfen oder ein eng begrenztes, separat geprüftes Vorgehen erforderlich ist.
+Keine heimliche Hook-Deaktivierung oder Änderung an Prometheus/RBAC in diesem Plan.
+
+### Geplanter Migrationsablauf — noch nicht freigegeben oder ausgeführt
+
+Das jetzige Backup ist ein getesteter Wiederherstellungspunkt, **nicht** der
+finale Cutover-Snapshot. Alle folgenden Eingriffe benötigen eine eigene Freigabe.
+Ein Helm-Apply vor abgeschlossener Datenübernahme würde einen leeren Grafana-
+Datenbestand starten und den bisherigen `emptyDir` beim Pod-Wechsel verlieren.
+
+1. **Wartungsfenster und Ausgangskontrolle.** Schreibende Benutzer-/Admin-Clients
+   trennen, Dashboard-/Datasource-/Plugin-Änderungen unterbinden und laufende
+   Plugin-Installationen ausschließen. Alle Schreibquellen erfassen, auch die
+   Provisionierungs-Sidecars und Grafana-Hintergrundprozesse. Pod-UID,
+   Container-IDs, Konfiguration, Schlüssel und Plugin-Hashes erneut erfassen;
+   jede Abweichung zum geprüften Stand zuerst beurteilen. Keine öffentliche Route
+   öffnen. Ein reiner Ingress-Wartungshinweis ist **keine** Datenbanksperre.
+2. **Ersten PVC-Consumer separat freigeben.** Vorgesehen ist ein temporärer
+   `grafana-migration`-Pod im Namespace `monitoring`, auf denselben kind-Node
+   per `nodeSelector` geplant, ohne `spec.nodeName` (Scheduler muss
+   `WaitForFirstConsumer` auslösen). Er mountet den vorhandenen PVC, erzeugt
+   keinen weiteren Claim und darf erst nach Prüfung des PV-Node-Affinity und
+   Status `Bound` kopieren. StorageClass `standard` nutzt `local-path`,
+   Reclaim Policy `Delete`, `ReadWriteOnce`, keine Replikation. `prevent_destroy`
+   schützt Terraform-Löschungen, nicht Node-/Clusterverlust oder manuelles Löschen.
+3. **Begrenzte Helferrechte vorab genehmigen.** Gleicher digest-gepinnter Python-
+   Helfer wie beim Backup, UID/GID/fsGroup 472, Root-Dateisystem read-only,
+   `allowPrivilegeEscalation=false`, alle Capabilities entfernt, Ressourcenlimits,
+   kein ServiceAccount-Token, Listener, Service, privilegierter Modus oder Docker-
+   Socket. Ziel: nur `grafana-data` schreibbar. Für den SQLite-Sperrhalter wäre
+   zusätzlich der **exakte bestehende emptyDir-Hostpfad** als eng begrenzter
+   `hostPath` mit RW-Zugriff nötig; keine übergeordnete Kubelet-/Host-Einbindung.
+   Dieser neue Zugriff und der Pod sind **noch nicht genehmigt**. Der eigentliche
+   Backup-Prozess liest die Produktionsquelle weiterhin ausschließlich RO.
+   Falls der PVC trotz `fsGroup=472` nicht schreibbar ist: stoppen; ein etwaiger
+   einmaliger Ownership-Helfer nur auf dem Ziel erfordert eigene Freigabe,
+   kein spontaner Root-/Capabilities-Fallback.
+4. **Alle SQLite-Schreiber sperren.** Der Sperrhalter öffnet die Quell-DB und hält
+   eine eigene Verbindung mit `BEGIN IMMEDIATE` ohne DML bis zum Ende aller alten
+   Grafana-/Sidecar-Prozesse offen. Bei dem nachgewiesenen `DELETE`-Journalmodus
+   können andere Verbindungen weiterhin lesen, aber keine neue Schreibtransaktion
+   beginnen. Bereits laufende Schreiber müssen vor Erwerb der Sperre fertig sein;
+   begrenztes Timeout, sonst abbrechen. Die Sperre weder vorzeitig committen noch
+   schließen. Ein anderer Journalmodus erfordert erneute Prüfung. Prinzip nach
+   [SQLite-Transaktionen](https://www.sqlite.org/lang_transaction.html) und
+   [Dateisperren](https://www.sqlite.org/lockingv3.html).
+5. **Finalen Snapshot unter der Sperre erstellen.** Separate RO-Verbindung und
+   dieselbe [Online Backup API](https://www.sqlite.org/backup.html), neues lokales
+   Archiv außerhalb des Clusters, Integrität/Foreign Keys/Hashes/Tabellen prüfen.
+   Plugins und alle übrigen Datendateien ebenfalls sichern; stabile Datei-Hashes
+   vor/nach der Übernahme verlangen und Plugin-Änderungen bis zum Wechsel
+   ausschließen. Konfiguration, Admin-Secret und effektiver Verschlüsselungsschlüssel
+   müssen zum Snapshot gehören. Bestehende Archive bleiben unangetastet.
+6. **PVC kontrolliert befüllen.** Erst nach Freigabe in ein neues Staging-
+   Unterverzeichnis des noch unbenutzten Claims extrahieren, unsichere Tar-Pfade,
+   Links und Überschreiben vorhandener Daten ablehnen. Nach Prüfung die verifizierten
+   Inhalte auf die endgültigen Pfade setzen: `grafana.db` direkt an der Volume-
+   Wurzel, `plugins/` darunter. Keine zusätzliche `data/`-Ebene im Mount.
+   Eigentümer/Gruppen `472:472`, Verzeichnisse `0700`, reguläre Dateien `0600`,
+   Plugin-Executables `0700`; kein `0777`. Keine alten WAL-/SHM-/Journal-Dateien
+   unabhängig zur gesicherten DB dazukopieren. Ziel-DB erneut lesend prüfen,
+   alle Datei-Hashes vergleichen und Schreibbarkeit als UID 472 nachweisen.
+7. **Cutover erst nach allen Gates.** Der Sperrhalter muss während Snapshot,
+   Kopie und Pod-Wechsel nachweislich leben. Sperrverlust, veränderte Pod-UID,
+   Quelldateien oder Konfiguration bedeuten Abbruch und neuen finalen Snapshot.
+   Vorher einen frischen vollständigen Plan prüfen; ausschließlich das separat
+   freigegebene Monitoring-Release darf geändert werden. `Recreate` verhindert
+   Parallelbetrieb zweier Grafana-Pods. Die Quell-DB-Sperre erst lösen, wenn
+   sämtliche alten Grafana-/Sidecar-Prozesse nachweislich beendet sind. PVC-Ziel
+   und Quell-DB sind verschiedene Dateien; der neue Pod nutzt nur das geprüfte Ziel.
+8. **Abnahme vor Ende des Wartungsfensters.** Neuer Pod als UID/GID 472 Ready,
+   PVC korrekt gemountet, keine Root-Init-Container, SQLite gesund. Bestehender
+   Login, sämtliche Dashboardmodelle und Berechtigungsmultisets, Benutzerrollen,
+   Datenquellen, Plugins und 13 Targets prüfen. Private HTTPS-/SNI-Validierung,
+   Redirect-/Root-URL und Secure-/SameSite-Cookies prüfen. Erst nach Erfolg
+   Schreibzugriffe wieder zulassen und temporären Helfer entfernen. Backups behalten.
+
+Der Sperrmechanismus wurde ausschließlich auf einer **separaten lokalen Kopie**
+des neuen Backups erprobt: zweiter `BEGIN IMMEDIATE`-Versuch erwartungsgemäß
+blockiert, paralleler RO-Online-Snapshot erfolgreich, Integrität ok, alle 93
+Tabellen erfasst und Quelldatei bytegleich nach `ROLLBACK`. Dieser Versuch
+validiert die SQLite-Koordination, **nicht** die noch nicht genehmigte Kubernetes-
+Helfer-Lebensdauer, PVC-Dateirechte oder den produktiven Cutover. Diese müssen vor
+der Ausführung konkret abgenommen werden; es wurden keine Helfer-Manifeste
+angewendet oder zusätzlichen Kubernetes-Ressourcen erstellt.
+
+### Rollback einschließlich Datenbank
+
+**Vor dem Pod-Wechsel:** Kopie abbrechen, Quell-Sperre kontrolliert mit
+`ROLLBACK` lösen, bisherigen unveränderten Pod prüfen und Wartungsfenster erst
+danach beenden. Unvollständige Zielkopien nicht als verwendbare Migration markieren;
+keine Löschung vorhandener Daten ohne weitere Freigabe.
+
+**Nach dem Pod-Wechsel, vor Freigabe neuer Schreibzugriffe:** alten `emptyDir`
+nicht als verfügbar voraussetzen. Wartung beibehalten, den neuen Grafana-Schreiber
+mit gesondert freigegebenem Vorgehen vollständig stoppen und zunächst ein neues
+konsistentes Backup des fehlgeschlagenen PVC-Zustands für die Analyse sichern.
+Dann das **finale, unter Schreibsperre erstellte** Cutover-Archiv in ein neues
+Staging-Verzeichnis auf dem PVC wiederherstellen, Integrität/Hashes/UID472 prüfen
+und den fehlgeschlagenen Zustand separat erhalten. Erst ohne laufende DB-Schreiber
+die Zielinhalte austauschen. Zum Archiv passende frühere Grafana-Version,
+Konfiguration, Plugins, Schlüssel und Zugangsdaten wiederverwenden. Persistence
+mit `existingClaim=grafana-data` und `Recreate` dabei beibehalten; falls nötig nur
+die neuen HTTPS-/Cookie-Werte auf den bekannten Stand zurücknehmen. Wieder Login,
+Modelle, Rollen, Berechtigungen, Datenquellen und Targets vollständig abnehmen.
+
+**Nach Wiederaufnahme von Schreibzugriffen:** niemals blind den alten Snapshot
+zurückspielen. Er würde inzwischen bestätigte Änderungen verlieren. Erneut Wartung
+und Schreibsperre, aktuellen PVC-Zustand konsistent sichern und die konkrete
+Daten-/Versionsabweichung mit Freigabe beurteilen. Ein bloßer `helm rollback` kann
+weder Datenbank noch Plugins wiederherstellen und würde mit den alten Helm-Werten
+sogar auf leeren temporären Speicher zurückschalten. Keine Rollback-Ausführung
+in dieser Vorbereitungsphase.
+
+### Vollständige Terraform-Pläne und Grenzen
+
+`terraform fmt -check` und `validate` sind für alle drei Roots bestanden;
+`apps/main.tf` wurde formatiert. Vollständige Pläne mit Refresh, ohne Targeting,
+mit per `source` in derselben Shell geladenem `cloudflare.env`:
+
+| Root | Add | Change | Destroy | Geplante Aktion |
+| --- | --- | --- | --- | --- |
+| `cluster/` | 0 | 0 | 0 | Keine |
+| `apps/` | 0 | 1 | 0 | `helm_release.monitoring` in-place, ausschließlich Grafana-Werte |
+| `ai/` | 0 | 0 | 0 | Keine |
+
+Die vollständigen gespeicherten Pläne und JSON-Dateien liegen im privaten
+Plan-Verzeichnis oben; die reproduzierbare Vollplan-Abfolge steht unter Phase 2.
+`helm-server-manifest-comparison.json` enthält den feldweisen Vergleich zum
+historischen Release und zwischen den gerenderten Vorher-/Nachher-Manifesten.
+Im Refresh erscheinen ausschließlich bekannte `null → {}` / `null → []`-
+Normalisierungen bei kind, den beiden AI-NetworkPolicies und den leeren Labels des
+Grafana-Ingress. Daraus entstehen keine Infrastrukturaktionen; keine zusätzlichen
+Bestandsänderungen oder Löschungen vorgesehen.
+
+**Keine Apply-Freigabe durch diesen Plan.** Der neue Claim ist weiterhin
+`Pending/WaitForFirstConsumer`, nicht befüllt und noch kein Schutz für die aktuell
+laufenden `emptyDir`-Daten. Single-Node-Storage und ausschließlich lokale Backups
+bleiben Ausfallrisiken. Die zusätzlichen Kubernetes-Migrationshilfen und deren
+genauer Quellzugriff sowie das Verhalten der vorhandenen Upgrade-Hooks müssen
+zuerst genehmigt werden. Keine Cloudflare-/DNS-/Tunnel-
+Änderungen, keine Commits, Pushes oder Merges; `labs/kunde-a/` bleibt unangetastet.
+
+### Freigegebener Durchführungsversuch: vor der Schreibsperre abgebrochen
+
+Am **02.12.2026** wurden der vorbereitete Migrationshelfer und die regulären
+Admission-Hooks unter den vereinbarten Grenzen freigegeben. **Phase 4 ist noch
+nicht abgeschlossen.** Der Durchführungsversuch wurde an der PVC-Rechteprüfung
+kontrolliert gestoppt, bevor Grafana gesperrt oder sein Pod ersetzt wurde.
+
+Ausgangsinventar und vollständige Pläne wurden neu erstellt. Alle drei Roots
+bestanden `fmt -check` und `validate`. Vor **und** nach dem Abbruch:
+
+| Root | Add | Change | Destroy | Aktion |
+| --- | --- | --- | --- | --- |
+| `cluster/` | 0 | 0 | 0 | Keine |
+| `apps/` | 0 | 1 | 0 | Noch ausstehende In-place-Aktualisierung von `helm_release.monitoring` |
+| `ai/` | 0 | 0 | 0 | Keine |
+
+Kein Plan wurde angewendet. Die Abschlusspläne sind daher ausdrücklich keine
+driftfreien Nach-Apply-Pläne: Die vorbereiteten Grafana-Werte bleiben ausstehend.
+Der zusätzliche Read-Refresh am PVC erfasst die erwartete dynamische Bindung an
+das PV, ohne geplante Terraform-Änderung am Claim. Hinzu kommen lediglich die
+bereits dokumentierten Null-/Leerwert-Normalisierungen.
+
+**Admission-Hooks geprüft, nicht ausgeführt:** Beide Jobs verwenden das bereits
+im kind-Node vorhandene `ghcr.io/jkroepke/kube-webhook-certgen:1.11.1`, dort mit
+Repo-Digest `sha256:8009b04f9873f7279b5adee37fdd03b6a9aa7b6751d4f69fde2683010e41cd1f`.
+Chart-Manifeste und Quellcode des Tags `v1.11.1`, Commit
+`b4033d01554d669c4f1a29517b4c15f195656e62`, wurden gelesen. Die Jobs laufen
+als UID/GID 2000, mit read-only Root-Dateisystem, ohne Privilege Escalation und
+mit allen Capabilities entfernt. Die ClusterRole erlaubt `get/update/patch`
+ausschließlich an den beiden namensgebundenen Admission-Webhook-Konfigurationen.
+Die Role erlaubt Secret-`create` im Namespace `monitoring` (für diese Operation
+nicht per `resourceNames` einschränkbar), `get/delete` nur am Admission-Secret.
+Der [Create-Code](https://github.com/jkroepke/kube-webhook-certgen/blob/v1.11.1/cmd/create.go)
+lässt das bereits vorhandene Secret vom richtigen Typ `kubernetes.io/tls`
+unverändert. Der Patch-Aufruf benennt nur den erwarteten Webhook und setzt keine
+neue Failure Policy oder APIService-Option. Ein tatsächlicher Hook-Lauf wurde
+wegen des vorherigen Abbruchs nicht abgenommen; bestehende Webhook-Spezifikationen
+und Secret-Daten sind unverändert.
+
+**Temporärer Helfer:** Nur Pod `monitoring/grafana-migration` wurde erstellt;
+UID/GID/fsGroup 472, RuntimeDefault-Seccomp, keine Capabilities oder Privilege
+Escalation, read-only Root-Dateisystem, kein ServiceAccount-Token, keine Listener,
+Ports oder Host-Network/-PID/-IPC. Source-Zugriff enger als ursprünglich geplant:
+das exakte alte `emptyDir` war RO gemountet, ausschließlich dessen Datei
+`grafana.db` zusätzlich RW für die vorgesehene SQLite-Sperre. Device/Inode waren
+auf beiden Mounts identisch. Kein übergeordnetes Host-Verzeichnis, Docker-Socket
+oder zusätzliches GPU-Gerät. Die Sperre wurde **nicht aktiviert**; der Helfer war
+bis zu seiner Entfernung ausschließlich im Zustand `waiting`, `locked=false`.
+
+Als erster Consumer löste der regulär geplante Pod die vorhandene
+`WaitForFirstConsumer`-Bindung aus. PVC `monitoring/grafana-data` ist jetzt
+**Bound**, PV `pvc-1705a0c1-7cc3-4138-a1b3-8cd0a51107d4`, unverändert
+`10Gi` / `ReadWriteOnce` / `standard`. Der Claim wurde weder ersetzt noch gelöscht.
+Das Volume ist weiterhin vollständig leer und besitzt folgende tatsächliche Rechte:
+
+```text
+/target               uid=0    gid=0    mode=0777    writable by uid 472
+/source/grafana.db    uid=472  gid=472  mode=0640    read-only source mount
+/lock/grafana.db      uid=472  gid=472  mode=0640    same inode, RW file-only mount
+```
+
+Der lokale `hostPath`-PV übernimmt `fsGroup=472` nicht auf seine Volume-Wurzel.
+Ein nicht privilegierter Prozess als 472 kann dort Dateien anlegen, aber weder
+die Root-Eigentümerschaft noch den Modus auf den vorgesehenen Stand
+`472:472/0700` ändern. Die im vorbereiteten Verfahren geforderte restriktive
+Volume-Wurzel war damit nicht erfüllt. **Kein eigenmächtiger Root-Fallback,
+kein `chmod 0777` und keine Absenkung des Prüfkriteriums.** Der Helfer wurde
+kontrolliert entfernt; PVC und PV bleiben zur Vermeidung einer Löschung durch
+Reclaim Policy `Delete` erhalten.
+
+[`ops/grafana/migration_helper.py`](../ops/grafana/migration_helper.py) hält die
+vorgesehenen Sperr-/Audit-/Übernahmeschritte reproduzierbar fest und weist eine
+abweichende Ziel-Eigentümerschaft vor der Befüllung ab. Der SQLite-Sperrhalter
+öffnet keine weitere Datei-Deskriptor-Kopie seiner Quell-DB; Hash-Audits und
+Snapshots laufen in getrennten Prozessen, damit POSIX-Dateisperren nicht durch
+das Schließen eines anderen Deskriptors verloren gehen. Ein lokaler
+Mehrprozess-Test bestand: identischer Inode, konkurrierender Schreiber blockiert,
+RO-Snapshot möglich, Audits verändern Quelle/Sperre nicht, kontrolliertes Lösen
+gibt Schreibtransaktionen wieder frei. Im produktiven Helfer wurde keine
+Schreibtransaktion begonnen.
+
+**Getrennt zu genehmigender Korrekturvorschlag:** Ein einmaliger Pod
+`grafana-pvc-ownership`, gleiches bereits vorhandenes digest-gepinntes Python-
+Image, mountet ausschließlich den **leeren Ziel-PVC**. Kein Quell-/HostPath-
+Mount, kein Token, Port oder Host-Namespace. Einmalig UID 0 mit allen
+Capabilities entfernt und nur `CHOWN` ergänzt; weiterhin read-only Root-
+Dateisystem und `allowPrivilegeEscalation=false`. Der feste Python-Aufruf prüft
+zuerst leeres Volume und exakt `0:0/0777`, führt dann `chmod('/target', 0700)`
+noch als ursprünglicher Eigentümer und anschließend `chown('/target', 472, 472)`
+aus, prüft das Ergebnis und beendet sich. Kein rekursives Chown, `DAC_OVERRIDE`
+oder allgemeiner Dateisystemzugriff. Das konkrete Manifest liegt zur Prüfung
+als `proposed-pvc-ownership-pod.json` privat vor und wurde **nicht angewendet**.
+Diese zusätzliche Root-Ausführung ist von der bisherigen Freigabe für den
+vorbereiteten UID-472-Helfer getrennt und benötigt zuerst Zustimmung.
+
+Nach einer solchen Freigabe erneut vollständig inventarisieren/planen, Ownership
+gezielt korrigieren, UID-472-Helfer neu starten und Rechte nachweisen. Erst danach
+Schreibsperre, finaler Snapshot, geprüfte Datenübernahme und Cutover entsprechend
+dem oben dokumentierten Ablauf. Keinen vorhandenen Vorbereitungs-Snapshot als
+verlustfreien finalen Cutover-Snapshot behandeln.
+
+**Abbruchabnahme:** Alle bestehenden Workloads besitzen dieselben Pod-UIDs,
+Container-IDs und Neustartzähler wie zuvor. Grafana-Datenbank `ok`, alle 25
+Dashboardmodelle, 50 effektiven Berechtigungseinträge, Benutzer/Org-Rollen,
+zwei Datenquellen und Präferenzen erhalten; **13/13 Targets UP**. Kein Helm-
+Upgrade, Admission-Job, produktiver Pod-Wechsel, Skalieren, PVC-Befüllen oder
+Cloudflare-/DNS-/Tunnel-Eingriff. Neue HTTPS-/Cookie-Konfiguration und migriertes
+AI-Dashboard wurden folglich noch nicht zur Laufzeit abgenommen. Der bisherige
+Grafana-Prozess wurde nie gesperrt und läuft unverändert weiter.
+
+Alle **1.284 vor diesem Versuch vorhandenen Backup-Dateien** sind per SHA-256
+unverändert erhalten, einschließlich der ursprünglichen 686 Dateien und des
+später abgenommenen Vorbereitungsbackups. Das neue Verzeichnis
+`backups/grafana/phase4-final-20261202T011233+0100/` enthält nur das neue Inventar
+und vertrauliche Konfiguration. **Es ist kein gültiges Datenbankbackup**:
+kein finaler Snapshot erzeugt, ausdrücklich durch `NOT-A-DATABASE-BACKUP.txt`
+gekennzeichnet. Kein bestehendes Backup wurde überschrieben.
+
+Manifeste, Rohprüfungen, Pläne, Vorher-/Nachher-Inventare und
+Abbruchnachweise liegen ausschließlich lokal unter:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-migration-execution-20261202T011233+0100/
+```
+
+Wesentliche Belege: `admission-hook-review.json`, `admission-hook-source/`,
+`helper-lock-tests.json`, `migration-pod.json`, `pvc-permission-inspection.json`,
+`fence-never-activated.json`, `migration-pod-cleanup.log`, `migration-abort.json`,
+`post-abort-verification.json` und `post-abort-plan-summary.json`. Verzeichnisse
+`0700`, Dateien `0600`; keine Secrets, Datenbanken, Archive oder Plans in Git.
+Keine Commits, Pushes oder Merges; `labs/kunde-a/` bleibt unangetastet.
+
+### Freigegebene PVC-Initialisierung bestanden, Dateiwächter stoppt Migration
+
+**02.12.2026:** Die zusätzliche Freigabe für den einmaligen Root-Helfer wurde
+ausgeführt. **Die Berechtigungsinitialisierung ist bestanden; Phase 4 insgesamt
+bleibt wegen des nachfolgend beschriebenen Prüfprogrammfehlers offen.**
+
+Vor dem Start wurden unveränderter PVC-UID, Zustand `Bound`, leeres Volume und
+`0:0/0777` erneut geprüft. Pod `grafana-pvc-ownership` mountete ausschließlich
+`grafana-data`, ohne Quell-/HostPath-/Secret-Mount, Token, Ports oder Host-
+Namespaces. Das vorhandene digest-gepinnte Python-Image wurde wiederverwendet.
+Der feste Aufruf prüfte den Ausgangszustand, setzte zuerst nur die Volume-Wurzel
+auf `0700`, danach deren Eigentümer/Gruppe auf `472:472`, ohne Rekursion.
+
+| Sicherheits-/Speicherprüfung | Ergebnis |
+| --- | --- |
+| Root-Ausführung | Ausschließlich temporärer Ownership-Pod, UID 0 |
+| Capabilities | Alle entfernt, nur `CAP_CHOWN`; effektiver Laufzeitwert `0x1`, ebenso im CRI-RuntimeSpec bestätigt |
+| Weitere Grenzen | `privileged=false`, `allowPrivilegeEscalation=false`, `readOnlyRootFilesystem=true`, `automountServiceAccountToken=false`, RuntimeDefault-Seccomp und Ressourcenlimits |
+| Root-Ergebnis | `472:472/0700`, Volume weiterhin leer; Exit 0, Pod vollständig entfernt |
+| Regulärer Helfer | UID/GID/fsGroup 472, erfolgreicher echter Lese-/Schreibtest mit anschließend entfernter Testdatei |
+| fsGroup | Rechte vor/nach Mount und Zugriff unverändert `472:472/0700` |
+| Helm | Frischer Server-Dry-Run bestätigt `Recreate`, bestehenden Claim, UID/GID/fsGroup 472 und **keine Init-Container**; kein Root-Init-Chown im Grafana-Deployment |
+
+Neue vollständige Terraform-Pläne entsprachen vor dem Versuch exakt der
+Freigabe: `cluster 0/0/0`, `apps 0/1/0` nur `helm_release.monitoring` in-place,
+`ai 0/0/0`. Der frische Helm-Vergleich änderte nur Grafana-ConfigMap und
+Deployment; Admin-Secret und Admission-Hook-Manifeste blieben gleich. Das
+vorhandene Hook-Image wurde erneut gegen seinen bereits dokumentierten
+Node-Repo-Digest geprüft. Kein Hook wurde ausgeführt.
+
+Die SQLite-Schreibsperre wurde anschließend erfolgreich aktiviert: gleiche
+Quell-Inode-Zuordnung und ein konkurrierender `BEGIN IMMEDIATE`-Versuch
+nachweislich blockiert. Ein separater, RO zugreifender Prozess erstellte mit der
+Online Backup API ein neues lokales Archiv. Vor und nach diesem Snapshot waren
+die vollständigen SHA-256-/Owner-/Mode-Inventare aller **552 Quelldateien** identisch.
+Die Offline-Verifikation bestand: `integrity_check=ok`, keine Foreign-Key-Fehler,
+alle **93 Tabellenzählungen** und sämtliche Einzeldatei-Prüfsummen korrekt.
+
+```text
+~/.config/kubernetes-ai-iac/backups/grafana/phase4-cutover-20261202T012800+0100/
+~/.config/kubernetes-ai-iac/backups/grafana/phase4-cutover-20261202T012800+0100-offline-verification/
+```
+
+Archiv: **57.722.880 Bytes**, SHA-256
+`468210ad4d3e1382a807b40bd826e3e28a4c68fbcfa6ffbf2e2bb27243f1f253`.
+Dieses Archiv bleibt ein gültiger geprüfter SQLite-Zeitpunktsnapshot. **Es wurde
+nicht auf den PVC übertragen und nach dem Abbruch nicht erneut als laufende
+Grafana-Instanz isoliert getestet.** Nach Wiederfreigabe der alten Instanz ist es
+kein verlustfreier Snapshot für einen späteren Cutover: dafür erneut sperren und
+neu sichern. `backup-status.json` hält diese Grenzen ausdrücklich fest; die
+bisherigen vollständig abgenommenen Backup-/Restore-Verzeichnisse bleiben erhalten.
+
+**Ursache des Abbruchs ist ein Fehler im zusätzlich eingeführten Dateiwächter,
+keine nachgewiesene Datenänderung:** Drei erfasste Ereignisse hatten ausschließlich
+Maske `8` (`IN_CLOSE_WRITE`) und Namen `grafana.db`. Die Prüfregel hatte diese
+Maske zusammen mit echten Änderungsereignissen als Verletzung klassifiziert.
+`IN_CLOSE_WRITE` bedeutet laut [Linux-Dokumentation](https://man7.org/linux/man-pages/man7/inotify.7.html)
+jedoch nur, dass eine zum Schreiben geöffnete Datei geschlossen wurde. Das wird
+auch durch die geplanten SQLite-Sperrproben mit RW-Verbindung und ohne DML
+ausgelöst. Die Ereignisse beweisen keinen Schreibzugriff auf Dateiinhalte.
+Der unveränderte vollständige Dateivergleich vor/nach dem Snapshot ist separat
+gespeichert. Die fehlerhafte Regel stammt aus dem Prüfprogramm dieses Versuchs;
+kein Workaround oder Filter wurde im laufenden Cluster nachgeschoben.
+
+Entsprechend der Stop-Bedingung wurde **vor PVC-Befüllung und Apply** abgebrochen
+und die Schreibsperre gelöst. Der Hauptprozess des Helfers endete regulär mit
+Exit 0 / `Completed`. Beim Beenden des Containers wurde der noch laufende
+Watcher-Exec-Prozess mit Exit 137 beendet; deshalb liegt kein vollständiges
+abschließendes Watcher-Ergebnis vor. Dieses fehlende Ergebnis wird nicht als
+bestandene Prüfung behandelt. Für den nächsten Lauf ist die Reihenfolge zu
+korrigieren: Watcher noch unter gehaltener Sperre kontrolliert stoppen,
+Endergebnis einsammeln, erst danach Sperrhalter/Container beenden. Im Abbruchfall
+bleibt die zeitnahe sichere Freigabe der produktiven Instanz gewährleistet.
+Beide temporären Helfer sind entfernt, der PVC bleibt **Bound, leer und
+`472:472/0700`**. Kein weiterer Root-Helfer ist für diesen Stand erforderlich.
+
+**Nur lokal vorbereitete Korrektur, nicht erneut im Cluster ausgeführt:**
+`source-watch-proposed.py` protokolliert reine Close-Write-Ereignisse getrennt.
+Echte Modify-/Create-/Move-Ereignisse und Queue-Überlauf bleiben Abbruchgründe;
+zusätzlich bleiben abschließende Byte-Hashes und Dateirechte exakt zu prüfen.
+Sechs lokale Tests mit echten inotify-Ereignissen bestanden:
+
+| Fall | Erwartung / Ergebnis |
+| --- | --- |
+| RW öffnen und schließen, ohne zu schreiben | Akzeptiert, Close-Ereignis dokumentiert, Bytes/Rechte identisch |
+| Tatsächlich andere Bytes schreiben | Abgewiesen |
+| Identische Bytes erneut schreiben | Trotz gleicher End-Prüfsumme als tatsächlicher Schreibzugriff abgewiesen |
+| Neue Datei | Abgewiesen |
+| Datei atomar ersetzen | Abgewiesen |
+| Dateirechte ändern | Abgewiesen |
+
+Diese lokale Korrektur ist keine abgeschlossene Wiederholung der Migration.
+Vor einer Fortsetzung müssen der korrigierte Wächter und seine Lebensdauer mit
+dem Sperrhalter berücksichtigt und die gesamte Übernahme mit neuem finalen
+Snapshot und frischem Vollplan erneut durchlaufen werden. Keine bestehende
+Schreibsperr-, Datenvergleichs- oder Rollback-Bedingung entfällt.
+
+**Abbruchabnahme:** Bestehender Passwort-/Session-Login ist nach Freigabe wieder
+erfolgreich, einschließlich `/api/user`; die eigene Testsitzung wurde beendet.
+Die produktive DB ist `ok`. Sämtliche bestehenden Workloads besitzen dieselben
+Pod-UIDs, Container-IDs und Neustartzähler. 25 vollständige Dashboardmodelle,
+50 Berechtigungseinträge, ein Benutzer samt Rollen, zwei Datenquellen,
+Organisationspräferenzen sowie **13/13 Targets UP** erhalten. Alle sieben TLS-
+Secret-Fingerprints, Admission-Webhook-Spezifikationen und Admission-Secret-Daten
+unverändert. Neue HTTPS-/Secure-Cookie-Konfiguration, migriertes Dashboard und
+Admission-Hooks nach Upgrade wurden mangels Apply noch nicht abgenommen.
+
+Die vollständigen Abschlusspläne nach Abbruch zeigen wiederum:
+
+| Root | Add | Change | Destroy | Aktion |
+| --- | --- | --- | --- | --- |
+| `cluster/` | 0 | 0 | 0 | Keine |
+| `apps/` | 0 | 1 | 0 | Geprüfte, weiterhin **nicht ausgeführte** Aktualisierung von `helm_release.monitoring` |
+| `ai/` | 0 | 0 | 0 | Keine |
+
+Alle **1.296 vor diesem Versuch vorhandenen Backup-Dateien** sind anhand der
+vorher erfassten SHA-256-Werte unverändert erhalten. Auch der neue Snapshot,
+sein Inventar und seine Offline-Verifikation bleiben lokal erhalten. Belege:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-migration-approved-20261202T012800+0100/
+```
+
+Insbesondere `ownership-pod.json`, `ownership-runtime.json`,
+`ownership-result.json`, `uid472-access-verification.json`,
+`helm-manifest-verification.json`, `fence-acquired.json`,
+`source-audit-before.json`, `source-audit-after-snapshot.json`,
+`watch-violation.json`, `source-watch.py` (unverändert ausgeführtes Original),
+`source-watch-proposed.py` (nur lokal getesteter Vorschlag),
+`watcher-regression-test-results.json`, `abort-cleanup.json`,
+`post-abort-verification.json` und `post-abort-plan-summary.json`.
+Verzeichnisse `0700`, Dateien `0600`, Plugin-Executables nur soweit erforderlich
+`0700`. Keine Terraform-Applies, produktiven Pod-Wechsel, Skalierungen oder
+Cloudflare-/DNS-/Tunnel-Änderungen. Keine Commits, Pushes oder Merges;
+`labs/kunde-a/` bleibt unangetastet.
+
+### Erneuter Phase-4-Versuch: unterbrochen, Datenrollback auf dem PVC
+
+**Historischer Fehlerstand vor der unten dokumentierten erfolgreichen Recovery: Phase 4 nicht abgenommen. Grafana ist bewusst
+auf null Replicas gestoppt.** Der freigegebene Apply wurde gestartet und
+unterbrochen, nachdem Kubernetes den neuen PVC-gestützten Pod bereits erstellt
+hatte. Helm steht auf **`pending-upgrade`, Revision 2**. Nach tatsächlichen
+Dashboard-Abweichungen wurde der geprüfte ursprüngliche Snapshot vollständig
+auf dem bestehenden PVC wiederhergestellt. Kein Rollback auf `emptyDir`, kein
+weiterer Apply, keine Helm-Secret-Manipulation und kein ungeprüfter Neustart.
+
+#### Vorbereitungen und erfolgreicher Datenübernahmetest
+
+Der leere PVC war erneut `Bound` mit `472:472/0700`; es wurde kein weiterer
+Root-Helfer benötigt. Die sechs lokalen Tests der freigegebenen
+`source-watch-proposed.py` wurden vollständig wiederholt. Zusätzlich bestand
+[`ops/grafana/source_watch.py`](../ops/grafana/source_watch.py) zwölf Tests:
+dieselben sechs sowie Datei-/Verzeichnislöschung, verlorenen Watch,
+Queue-Overflow (simuliertes inotify-Ereignis), nachgewiesene Bereinigung nach
+Prozessende und Abweisung einer Bereinigung ohne Nachweis. Die neue Datei
+übernimmt die korrigierte Close-Write-Behandlung und ergänzt die geforderten
+Lösch-/Überwachungsverlust-Grenzen, Heartbeat und gehaltene Datei-/Verzeichnis-FDs.
+Reine Close-Write-Ereignisse sind informativ; tatsächliche Schreibzugriffe,
+neue/ersetzte Dateien, ungeklärte Löschungen und Überwachungsverlust bleiben Fehler.
+
+Vollständige frische Pläne waren exakt `cluster 0/0/0`, `apps 0/1/0` nur
+`helm_release.monitoring` in-place und `ai 0/0/0`; `fmt -check` und `validate`
+bestanden. Der Helm-Server-Dry-Run änderte nur Grafana-ConfigMap und Deployment;
+alle übrigen Manifeste einschließlich Hooks und Admin-Secret blieben gleich.
+Die neuen Grafana-Werte verwendeten unverändert `Recreate`, bestehenden Claim,
+UID/GID/fsGroup 472 und keinen Init-Chown-Container.
+
+Nach Aktivierung der SQLite-Schreibsperre wurde ein neuer RO-Online-Snapshot
+erstellt und vollständig geprüft: 552 Dateien mit Einzelhashes, 93 Tabellen,
+`integrity_check=ok` und keine Foreign-Key-Verletzung. Die isolierte Grafana-
+Wiederherstellung bestand echten Session-Login, alle 25 vollständigen
+Dashboardmodelle **einschließlich Versionen**, 50 effektive Berechtigungseinträge,
+Benutzerrollen und zwei Datenquellen. Die Testinstanz wurde regulär entfernt.
+Erst danach wurde der PVC durch UID 472 befüllt und unabhängig auf sämtliche
+Datei-Hashes, Tabellenzählungen, Eigentümer und restriktive Modi geprüft.
+
+```text
+~/.config/kubernetes-ai-iac/backups/grafana/phase4-final-20261202T014601+0100/
+~/.config/kubernetes-ai-iac/backups/grafana/phase4-final-20261202T014601+0100-restore-test/
+```
+
+Archiv: 57.722.880 Bytes, SHA-256
+`9716e8d2b9abcd87724df36c8ff75e9aaa8bee2a5a5a2c31c3c41111500f2fcd`.
+Vollständiger Quelldateivergleich vor Snapshot, vor Kopie und vor Apply war
+identisch. Anschließend wurde ein nochmals frischer vollständiger apps-Plan
+geprüft, gespeichert und ohne Targeting gestartet: **0 Add / 1 Change /
+0 Destroy**, ausschließlich das freigegebene Monitoring-Release.
+
+#### Fehler im Apply-Controller und unvollständiger Watcher-Endnachweis
+
+Der dafür eingeführte Ausführungscontroller enthielt einen Fehler: Er erwartete
+bei CRI `finishedAt` einen Integer, erhielt für laufende Container aber den
+RFC3339-Wert `0001-01-01T00:00:00Z`. Der dadurch ausgelöste `ValueError` führte
+zur Unterbrechung des bereits gestarteten Terraform-Prozesses. Kubernetes hatte
+die neue Grafana-ConfigMap und das Deployment zu diesem Zeitpunkt bereits
+übernommen. Der neue Pod `monitoring-grafana-556447b45c-s4kpk` wurde 3/3 Ready,
+aber Helm konnte seinen Upgrade-Vorgang nicht sauber abschließen. Dieser Fehler
+liegt im Controller dieses Durchführungsversuchs, nicht an Terraform-Konfiguration
+oder einem nachgewiesenen Fehler der neuen PVC-Dateirechte.
+
+Der Kubernetes-Pod-Watch enthält den vollständigen Nachweis, dass alle drei
+ursprünglichen Container am **02.12.2026 um 01:55:40 bzw. 01:55:47 Uhr MEZ**
+mit Exit 0 beendet wurden. Ihre später abgefragten CRI-Datensätze waren bereits
+bereinigt; die aufgezeichneten API-Ereignisse bleiben erhalten.
+
+Ein zweiter Controllerfehler verhinderte den obligatorischen vollständigen
+Watcher-Endnachweis: JSON wurde an `kubectl exec` per stdin übergeben, ohne
+`-i` zu setzen. Dadurch waren die Dateien für Cutover-/Prozessende-Nachweise leer.
+Der Wächter verweigerte beim abschließenden Lesen zu Recht einen Erfolg und
+endete mit JSON-Fehler, bevor die gehaltenen FDs nochmals vollständig gehasht
+wurden. Sein letzter Status enthielt keine Inhaltsverletzung, aber 662 noch zu
+erklärende Teardown-/Attributereignisse. **Dies ersetzt keinen erfolgreichen
+Endnachweis.** Der fehlende Nachweis wurde nicht ignoriert, nachträglich als
+bestanden ausgegeben oder durch eine gelockerte Vergleichsregel ersetzt.
+
+Vor einem weiteren Versuch sind mindestens Timestamp-Parsing für reale CRI-
+Antworten, kontrolliertes API-Watch-Fallback, atomare nichtleere JSON-Übertragung
+mit `exec -i`, Roundtrip-Prüfung aller Kontrollnachrichten **vor** Apply und
+Integrationstests des gesamten Controllers erforderlich. Die lokalen Wächter-
+Tests allein haben diese Fehler im Aufrufer nicht abgedeckt. Kein solcher
+korrigierter Controller wurde anschließend erneut produktiv gestartet.
+
+#### Tatsächliche Dashboard-Abweichungen
+
+Die erste private HTTPS-Prüfung konnte Zertifikatskette/Hostname, Datenbank-
+Health, bestehenden Login, Secure-/SameSite-Cookie und die fünf Server-/Cookie-
+Werte bestätigen. Beim anschließenden strikten Modellvergleich trat jedoch eine
+weitere echte Abweichung auf; die vollständige Abnahme wurde nicht fortgesetzt:
+
+- Alle 25 Dashboard-UIDs waren vorhanden, aber **alle 25 Modelle unterschieden
+  sich** vom Ausgangszustand.
+- Beim AI-Dashboard änderten sich interne numerische ID und Version **2 → 1**.
+  Die ursprünglichen Panelinhalte blieben dort gleich; dies wurde trotzdem nicht
+  als exakter Erhalt akzeptiert.
+- Bei weiteren Dashboards änderten sich zusätzlich Felder, beispielsweise
+  Schema-Version **42 → 39**, Panel-IDs, Standardfelder und Variablendarstellung.
+- SQLite `resource_history` enthält gegenüber dem Ausgangspunkt 25 zusätzliche
+  Create- und 25 zusätzliche Delete-Einträge für Dashboards. Der Benutzer besitzt
+  weiterhin sein ursprüngliches Erstellungsdatum; es wurde keine vollständig
+  leere Datenbank mit neuem Konto gestartet.
+- Die 50 Berechtigungseinträge waren weiterhin vorhanden, unterschieden sich
+  aber feldgenau bei `dashboardId`, `created` und `updated` (jeweils 50 Werte).
+  Die übrigen Berechtigungsfelder, Benutzer-/Org-Rollen und beide Datenquellen-
+  Antworten blieben gleich. Auch diese Metadatenabweichung wurde nicht aus dem
+  Vergleich entfernt oder als vollständig bestandener Berechtigungserhalt markiert.
+
+Eine Neuprovisionierung nach zunächst leerem Dashboard-Verzeichnis beim Pod-
+Start ist eine **zu prüfende Ursache**, keine bereits bewiesene Erklärung.
+Das gepinnte Chart nutzt aktuell `sidecar.dashboards.initDashboards=false` und
+`provider.disableDelete=false`. Der isolierte Restore hatte dagegen alle
+Provisionierungsdateien vor dem Grafana-Start bereitgestellt. Eine gezielte
+isolierte Reproduktion mit den tatsächlichen Start-/Reload-Abläufen ist vor
+einem erneuten Produktionsstart nötig. Keine init-/Provider-Werte wurden zur
+Umgehung des Fehlers eigenmächtig in Helm geändert und keine Vergleichsfelder
+ausgeschlossen, um die Prüfung erfolgreich erscheinen zu lassen.
+
+#### Ausgeführter Datenrollback auf dem vorhandenen PVC
+
+Gemäß dem abgenommenen Rollback-Verfahren wurde der neue Grafana-Schreiber
+kontrolliert auf **0 Replicas** gesetzt und sein vollständiges Ende geprüft.
+Zuvor sowie danach wurden zusätzliche konsistente RO-Sicherungen des neuen
+PVC-Zustands außerhalb von kind angelegt und offline geprüft:
+
+```text
+~/.config/kubernetes-ai-iac/backups/grafana/phase4-final-20261202T014601+0100-pvc-after-interruption/
+~/.config/kubernetes-ai-iac/backups/grafana/phase4-final-20261202T014601+0100-pvc-before-data-rollback/
+```
+
+Beide besitzen separate Offline-Verifikationen daneben. Der tatsächlich
+gestoppte ursprüngliche PVC-DB-Dateistand ist zusätzlich privat als
+`pvc-stopped-original.db` im Belegverzeichnis erhalten. Seine Differenz zur
+Online-Backup-Kopie war ausschließlich in den SQLite-Headerzählern an Offsets
+24–27 und 92–95; dieser Unterschied war bei einem anfänglichen physischen
+Vergleich aufgefallen. Vorher wurde nichts gelöscht. Die gestoppte Datei wurde
+zusätzlich vollständig und read-only gesichert und auf Integrität geprüft,
+sodass der folgende Austausch keine unbelegte Hash-Ausnahme benötigte.
+
+Erst nach Prüfung aller zu ersetzenden Dateien gegen die gesicherten Hashes
+wurde der belegte, fehlerhafte Zielbestand entfernt und der ursprüngliche,
+vollständig isoliert abgenommene finale Snapshot erneut eingespielt. Es erfolgte
+keine SQL-Reparatur einzelner Datensätze, keine ACL-Korrektur, kein rekursives
+Chown und keine Wiederherstellung auf `emptyDir`. Die abschließende UID-472-
+Verifikation bestätigt **552/552 Dateien, 93/93 Tabellen, Integrität ok,
+472:472 und 0700 an der Volume-Wurzel**. Alle bisherigen und neuen Backups
+bleiben erhalten; zusätzliche Sicherungsdateien liegen ausschließlich privat.
+
+Der Migrationshelfer wurde nach Sicherung der Belege und Freigabe der alten
+SQLite-Verbindung vollständig entfernt. Kein Root-Helfer wurde in diesem Versuch
+verwendet. Grafana bleibt absichtlich gestoppt: Ein unveränderter Neustart könnte
+die ursprünglichen Dashboardmodelle wieder überschreiben. Die Helm-Metadaten
+wurden weder gepatcht noch durch einen blinden Rollback auf Revision 1 (mit
+`emptyDir`) verändert. Damit ist der **Datenrollback abgeschlossen**, der
+betriebliche Wiederanlauf einschließlich Helm-Recovery jedoch **offen**.
+
+#### Abschlusszustand und nächste Prüfpunkte
+
+| Prüfung | Tatsächlicher Abschlusszustand |
+| --- | --- |
+| Grafana | Kein laufender Pod, Deployment auf 0 Replicas; Wartungszustand |
+| Daten | Originaler geprüfter Snapshot vollständig auf bestehendem PVC wiederhergestellt |
+| PVC | `grafana-data`, `Bound`, 10 GiB/RWO/standard, `472:472/0700`, nicht gelöscht |
+| Helm | Monitoring-Release Revision 2 weiterhin `pending-upgrade`; kein erfolgreicher Abschluss des Apply |
+| HTTPS | Traefik-Origin-Zertifikatskette und Hostname mit OpenSSL vollständig validiert; Anwendung wegen Wartung nicht verfügbar |
+| Dashboards/Cookies/Login | Teilprüfungen liefen vor dem Modellfehler; keine vollständige Abnahme und kein aktueller Login bei 0 Replicas |
+| Monitoring | Übrige vier Monitoring-Pods Ready; aktuell 12 aktive Targets, **12/12 UP**; das erwartete Grafana-Target fehlt bei 0 Replicas |
+| Bestandsworkloads | Außer Grafana sämtliche Pod-UIDs, Container-IDs und Neustartzähler unverändert, einschließlich AI-/GPU-Workloads |
+| Zertifikate/Admission | Alle sieben TLS-Secret-Fingerprints, Admission-Webhook-Spezifikationen und Admission-Secret-Daten unverändert |
+| Admission-Jobs | Create-Hook nachweislich Complete und entfernt; Post-Upgrade-Patch-Hook im unterbrochenen Lauf nicht beobachtet |
+| Backups | Alle **1.864 vor diesem Versuch vorhandenen Dateien** per SHA-256 unverändert erhalten, sämtliche neuen Sicherungen behalten |
+
+Die vollständigen abschließenden Terraform-Pläne ergeben:
+
+| Root | Add | Change | Destroy |
+| --- | --- | --- | --- |
+| `cluster/` | 0 | 0 | 0 |
+| `apps/` | 0 | 1 | 0 |
+| `ai/` | 0 | 0 | 0 |
+
+Die ausstehende Terraform-Aktion betrifft weiterhin `helm_release.monitoring`.
+Dies ist **keine Driftfreiheit und keine neue Apply-Freigabe**: Die Helm-
+Transaktion ist gesperrt und die absichtlich auf null gesetzte Deployment-
+Replica ist zusätzlich anhand von Kubernetes geprüft; Helm-Pläne bilden nicht
+alle untergeordneten Live-Objekte einzeln ab. Den gespeicherten Plan nicht
+einfach wiederholen. Vor einem Wiederanlauf sind die Controllerfehler, die
+Dashboard-Provisionierung und ein konkret geprüfter PVC-erhaltender Recovery-
+Ablauf für Helm gemeinsam zu klären. Keine weiteren produktiven Änderungen
+nach dem dokumentierten Datenrollback.
+
+Belege ausschließlich lokal, Verzeichnisse `0700`, Dateien `0600`:
+
+```text
+~/.config/kubernetes-ai-iac/plans/grafana-phase4-final-20261202T014601+0100/
+```
+
+Wesentlich sind `watcher-test-results.json`, `restore-api-result.json`,
+`restore-exact-model-result.json`, `pvc-copy-verification.json`,
+`apply-plan-approval-check.json`, `apply.log`, `apply-controller-failure.json`,
+`old-pod-lifecycle.json`, `source-watch.stderr`, `watcher-end-failure-state.json`,
+`helm-after-controller-error.json`, `dashboard-model-differences.json`,
+`dashboard-difference-summary.json`, `rollback-restored-pvc-verification.json`,
+`rollback-final-pvc-check.json`, `rollback-status.json`, `final-safety-status.json`
+und `final-plan-summary.json`. Die Inventarisierung in `ops/grafana/inventory.py`
+unterstützt jetzt lesend auch den tatsächlich gebundenen kind-PVC, damit weitere
+Sicherungen nicht weiter einen `emptyDir`-Pfad voraussetzen.
+
+Keine Cloudflare-/DNS-/Tunnel-Änderungen, keine Commits, Pushes oder Merges.
+`labs/kunde-a/` bleibt unangetastet. **Phase 4 bleibt offen.**
+
+## Grafana: Recovery und Veröffentlichung
+
+Stand: 02.12.2026. Dieser Abschnitt ersetzt die Betriebsbewertung des vorherigen
+unterbrochenen Phase-4-Versuchs; dessen Fehlernachweise bleiben als Historie erhalten.
+
+Die reguläre Helm-Recovery verwendete ausdrücklich Revision 2 mit `grafana-data`,
+niemals Revision 1 mit `emptyDir`. Anschließend übernahm Terraform die native
+Chart-Konfiguration. Helm-Revision 4 ist `deployed`, eine Grafana-Replica ist Ready,
+der vorhandene 10-GiB-PVC ist Bound. Alle 3.574 vor der Recovery vorhandenen
+Backup-Dateien blieben per SHA-256 unverändert erhalten.
+
+Die Hilfsprogramme in `ops/grafana/` dokumentieren den abgenommenen Backup- und
+Migrationsablauf. `inventory.py` erwartet noch den früheren regulären Dashboard-
+Sidecar und einen HTTP-Port-Forward. Vor einem erneuten Einsatz gegen die heutige
+native Init-Sidecar-/HTTPS-Konfiguration ist diese Zuordnung zu prüfen; im Rahmen
+der Veröffentlichung wurden die Hilfsprogramme nicht erneut ausgeführt.
+
+Das gepinnte Grafana-Chart bietet `sidecar.dashboards.initDashboards=true`,
+`restartPolicy=Always` und eine native Startup-Probe auf `/healthz:8084`.
+`skipReload=true` vermeidet die Abhängigkeit von einem bereits laufenden Grafana
+während der Initialisierung. Der Standard-Sidecar synchronisiert zuerst die
+Dashboard-Dateien und beobachtet danach weiterhin ConfigMaps; Grafana überwacht
+die bereitgestellten Dateien. Kein selbst entwickelter Init-Container und kein
+Apply-Controller werden verwendet. Die Konfiguration steht in `apps/main.tf`.
+
+Die Recovery-Abnahme bestätigte einen echten Session-Login über privates HTTPS,
+`database=ok`, alle 25 vollständigen Dashboardmodelle (nur interne ID/Version
+waren vom Vergleich ausgenommen), 50 unveränderte Berechtigungseinträge,
+Benutzerrollen, zwei Datenquellen und 13/13 Prometheus-Targets UP. Das AI-Dashboard
+behielt Version 2 und alle 30 Panels. Keine Fehler in den geprüften Grafana- und
+Dashboard-Sidecar-Logs, keine Container-Neustarts. Alle drei Roots waren driftfrei.
+
+Die Veröffentlichung ist in `apps/grafana-publication.tf` und der bestehenden
+Tunnel-Konfiguration in `apps/main.tf` definiert:
+
+- Eigene Access-Application und eigene Allow-Policy für `grafana.motion1.de`.
+- Exakt dieselbe lokal und Git-ignoriert hinterlegte Betreiber-Allowlist wie bei
+  Open WebUI; Wiederverwendung des bestehenden E-Mail-PIN-Identity-Providers.
+- Keine Bypass-Regel, keine allgemeine Freigabe und kein Preflight-Bypass.
+- Cloudflared prüft das Access-JWT verpflichtend gegen Team und eigene Grafana-Audience.
+- Origin `https://traefik.web.svc.cluster.local:443`, SNI und HTTP-Host
+  `grafana.motion1.de`, `no_tls_verify=false`.
+- Bestehender Ingress und `grafana-production-tls` bleiben unverändert.
+- Proxied CNAME auf den bestehenden Tunnel; Access vor Route, DNS zuletzt.
+- Grafana-Login, Secure-Cookies, PVC, Deployment und andere Workloads bleiben unverändert.
+  Prometheus und die übrigen Monitoring-Dienste erhalten keine öffentliche Route.
+
+Der vollständige Veröffentlichungsplan enthält ausschließlich **3 Add / 1 Change /
+0 Destroy**: neue Access-Policy, Access-Application und DNS-Ressource sowie die
+Erweiterung der bestehenden Tunnel-Konfiguration. `cluster/` und `ai/` planen
+keine Änderungen. Der geprüfte gespeicherte Plan wurde ohne Targeting erfolgreich angewandt.
+
+Die technischen Veröffentlichungsprüfungen sind bestanden:
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Externes HTTPS | Zertifikatskette und Hostname von curl erfolgreich geprüft (`ssl_verify_result=0`) |
+| Ohne Anmeldung, auch `/api/health` | HTTP 302 zur separaten Grafana-Access-Anmeldung; keine Grafana-Daten ausgeliefert |
+| Ungültiges Access-JWT | Ebenfalls HTTP 302 zu Access; kein Zugriff auf Grafana |
+| Live-Cloudflare-API | Exakte Betreiber-E-Mail-Allowlist, nur Allow-Policy, bestehender PIN-IdP, eigene Audience und verpflichtende Connector-JWT-Prüfung bestätigt |
+| Origin-HTTPS | Ketten- und Hostname-Prüfung erfolgreich, `database=ok`; echter Grafana-Session-Login erfolgreich |
+| Grafana-Daten | 25 Dashboards, zwei Datenquellen, AI-Dashboard Version 2 mit 30 Panels |
+| Unverändert | Grafana-Deployment-/PVC-Spezifikation und UIDs, sämtliche Pod-UIDs, Container-IDs und Neustartzähler |
+| Monitoring | 13/13 Targets UP; keine Prometheus-Tunnel-Route |
+| Bestandsseiten | `lab.motion1.de` HTTP 200; Open WebUI weiterhin Access-geschützt, jeweils validiertes HTTPS |
+| Abschlusspläne | `cluster/`, `apps/`, `ai/`: jeweils 0 Add / 0 Change / 0 Destroy; fmt und validate erfolgreich |
+
+**Persönliche externe Browser-Abnahme am 02.12.2026 erfolgreich:** Der Betreiber
+hat die Anmeldung und Nutzung von `https://grafana.motion1.de` im Browser
+abgenommen. Damit ist die Grafana-Veröffentlichung einschließlich der zuvor
+nicht automatisiert geprüften externen Access-PIN-Sitzung abgeschlossen.
+Die bestehende Grafana-Anmeldung bleibt zusätzlich erforderlich.
+Der temporäre lokale Test-Port-Forward wurde beendet. Keine Änderung an
+Deployment, PVC oder anderen Workloads während dieser Veröffentlichung;
+keine zusätzlichen Container oder Hilfsskripte, keine Commits, Pushes oder Merges.
+Backups bleiben erhalten; `labs/kunde-a/` blieb unangetastet.
+
+Anmeldung: `https://grafana.motion1.de` öffnen, die freigegebene Betreiberadresse
+für die Access-PIN verwenden und anschließend mit dem bestehenden Grafana-Konto
+anmelden. Die Grafana-Zugangsdaten werden weder ersetzt noch in Git abgelegt.
 
 ## Kubernetes MCP in VS Code
 
